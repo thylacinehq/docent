@@ -13,4 +13,4 @@ Planned v1:
 
 Docent reduces risk; it does not remove it. Rows you query still go to your AI provider.
 
-License: Apache-2.0.
+License: proprietary, all rights reserved. See LICENSE.
