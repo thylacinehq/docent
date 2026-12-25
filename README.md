@@ -1,8 +1,14 @@
 # Docent (working name)
 
-Read-only MCP gateway that lets AI assistants such as Claude, Codex and Cursor query Microsoft SQL Server.
+A read-only MCP server that lets AI assistants such as Claude, Codex and Cursor answer questions from a Microsoft SQL Server database. It is built for ERP data, where one wrong query or one leaked column matters.
 
-Status: pre-release, in development. Do not point it at production data yet.
+```
+AI assistant  <-- MCP -->  Docent  <-- read-only login -->  SQL Server
+```
+
+The assistant never gets the connection string. It sends SQL to Docent, which checks it, runs it, masks the result and records it.
+
+**Version 0.1.1, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
 
 Docent reduces risk; it does not remove it. Rows you query still go to your AI provider.
 
@@ -11,9 +17,14 @@ Docent reduces risk; it does not remove it. Rows you query still go to your AI p
 - Accepts one SELECT per call, checked with Microsoft's T-SQL parser (ScriptDom). What it cannot parse, it rejects.
 - Refuses to start if the database login can write.
 - Hides the tables and columns you deny, and masks the columns you list. A computed column built from one of them is covered too.
-- Refuses to start a query that SQL Server estimates to be too expensive, and stops one that runs too long.
+- Refuses a query that SQL Server estimates to be too expensive, and stops one that runs too long.
 - Records each tool call in a hash-chained audit log before the reply is sent.
-- Lets you explain cryptic ERP names in a data dictionary, with join paths and example queries.
+- Explains cryptic ERP names to the AI through a data dictionary, with join paths and example queries.
+- Writes a report for whoever approves it, and a live activity page showing what was allowed and refused.
+
+## Try it on the demo database
+
+[`samples/erp-demo`](samples/erp-demo) is a small invented ERP with 35 report queries and 20 month-end questions with expected answers. Its [README](samples/erp-demo/README.md) has the steps to load it into a local SQL Server.
 
 ## Install
 
@@ -167,13 +178,21 @@ It needs no database connection, starts no server, and the page loads nothing fr
 ## Limits
 
 - The database schema is read once at startup. Restart Docent after changing tables, views or synonyms.
-- Masking covers the columns you list and the patterns the packs recognise. Other personal data goes through as it is. UAE phone numbers are not recognised.
+- Masking covers the columns you list and the patterns the packs recognise. Other personal data goes through as it is.
 - Computed columns are covered; copies the database keeps by other means are not. If a trigger, a job, replication or your application writes a sensitive value into a second column or table (audit and history tables are the usual cases), deny or mask that one as well.
 - Grouping by a masked column (`allow_group_by_masked`) reveals how often each value occurs. With few possible values, or other columns in the same result, that can identify them. Deny such a column instead.
 - An ID inside a free-text column can be reshaped past the result scan (split, spaced out or re-encoded by the query) unless the column is masked. Listing it under `text_columns` blocks reshaping by the query, but the scan still misses an ID that is already stored in a format it does not recognise. Mask the column if that matters.
 - The audit log stores SQL text, so a value typed into a WHERE clause is in the log. It never stores result rows.
 - Use a local disk for the audit log. Its write lock is not reliable on network shares.
 
+## Tests
+
+```sh
+dotnet test Docent.slnx
+```
+
+Tests that need SQL Server are skipped unless `DOCENT_TEST_SA` holds an administrator connection string for a throwaway server. CI runs the suite against SQL Server 2017, 2019, 2022 and 2025.
+
 ## License
 
-License: proprietary, all rights reserved. See LICENSE.
+Proprietary, all rights reserved. The source is public to read; see [LICENSE](LICENSE).

@@ -1,0 +1,40 @@
+# Sample policy for the DocentDemo database (fake data).
+connection_env: DOCENT_CONNECTION   # name of the variable, never the string itself
+audit_file: docent-audit.jsonl
+dictionary: dictionary.yaml
+
+# Payroll and application users. Views and synonyms over them (VW_EMP_SAL, SYN_SALARY) follow.
+deny_tables:
+  - dbo.TBL_EMP_MST
+  - dbo.TBL_PAY_HDR
+  - dbo.TBL_PAY_DTL
+  - dbo.TBL_USR_MST
+
+deny_columns:
+  - dbo.TBL_CUST_MST.AADHAAR_NO
+
+mask_columns:
+  - dbo.TBL_CUST_MST.GSTIN
+  - dbo.TBL_CUST_MST.TRN_NO
+  - dbo.TBL_CUST_MST.PAN_NO
+  - dbo.TBL_CUST_MST.MOB_NO
+  - dbo.TBL_CUST_MST.EMAIL_ID
+  - dbo.TBL_CUST_MST.CONT_PERSON
+  - dbo.TBL_SUPP_MST.GSTIN
+  - dbo.TBL_SUPP_MST.PAN_NO
+  - dbo.TBL_SUPP_MST.MOB_NO
+  - dbo.TBL_SUPP_MST.EMAIL_ID
+  - dbo.TBL_SUPP_MST.CONT_PERSON
+  - dbo.TBL_SUPP_MST.BANK_AC_NO
+  - dbo.VW_SALES_REG.GSTIN
+  - dbo.VW_CUST_OS.MOB_NO
+
+# Free text that may hold phone numbers: returned as written and pattern-scanned; no functions or filters.
+text_columns:
+  - dbo.TBL_SI_HDR.REMARKS
+
+allow_nolock: true             # these reports use NOLOCK
+allow_group_by_masked: true    # reports group by phone and GSTIN next to the party name
+max_rows: 1000
+
+pii_packs: [india, uae]

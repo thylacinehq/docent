@@ -12,3 +12,5 @@ dist/
 docent-dictionary.yaml
 docent-login.sql
 docent-dashboard.html
+# The demo policy holds no secrets and the tests read it.
+!samples/erp-demo/docent.yaml

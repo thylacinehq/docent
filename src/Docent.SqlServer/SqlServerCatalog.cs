@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Docent.Core;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -8,9 +9,12 @@ namespace Docent.SqlServer;
 public sealed record ExcludedObject(TableName Name, string Reason);
 
 /// <summary>A snapshot taken at load time. Reload after schema changes.</summary>
-public sealed class SqlServerCatalog : ICatalog
+public sealed partial class SqlServerCatalog : ICatalog
 {
     private readonly Dictionary<TableName, CatalogObject> _objects;
+
+    [GeneratedRegex("^(graph_id|obj_id|from_obj_id|from_id|to_obj_id|to_id)_[0-9A-F]{32}$")]
+    private static partial Regex GraphInternalColumn();
 
     private SqlServerCatalog(IReadOnlyList<CatalogObject> all, IReadOnlyList<ExcludedObject> excluded)
     {
@@ -58,6 +62,9 @@ public sealed class SqlServerCatalog : ICatalog
               AND c.is_hidden = 0
             ORDER BY c.object_id, c.column_id
             """, r => (Id: r.GetInt32(0), Name: r.GetString(1)), ct))
+            // Before SQL Server 2022, a view over a graph table lists the table's internal id columns
+            // without marking them hidden, although SELECT * on the view leaves them out.
+            .Where(c => !GraphInternalColumn().IsMatch(c.Name))
             .ToLookup(c => c.Id, c => c.Name);
 
         // With a column set, SELECT * returns it in place of the sparse columns, and it holds their values.

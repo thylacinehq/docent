@@ -94,15 +94,18 @@ public sealed class LeakTests(ErpDatabase db)
             "CREATE TABLE dbo.G_NODE (Id int) AS NODE",
             "CREATE TABLE dbo.G_EDGE (W int) AS EDGE",
             "CREATE VIEW dbo.VW_NODE AS SELECT * FROM dbo.G_NODE",
-            "CREATE TABLE dbo.LDG (Id int) WITH (LEDGER = ON (APPEND_ONLY = ON))",
+            // Ledger tables exist from SQL Server 2022; older servers must not even parse the statement.
+            "IF CAST(SERVERPROPERTY('ProductMajorVersion') AS int) >= 16 EXEC('CREATE TABLE dbo.LDG (Id int) WITH (LEDGER = ON (APPEND_ONLY = ON))')",
             "CREATE TABLE dbo.PLAINSPARSE (Id int, S int SPARSE NULL)",
         ],
-        ["DROP VIEW dbo.VW_NODE", "DROP TABLE dbo.G_EDGE", "DROP TABLE dbo.G_NODE", "DROP TABLE dbo.LDG", "DROP TABLE dbo.PLAINSPARSE"],
+        ["DROP VIEW dbo.VW_NODE", "DROP TABLE dbo.G_EDGE", "DROP TABLE dbo.G_NODE", "DROP TABLE IF EXISTS dbo.LDG", "DROP TABLE dbo.PLAINSPARSE"],
         async () =>
         {
             var catalog = await SqlServerCatalog.LoadAsync(db.ReaderConnection, default);
             var runner = new SqlServerQueryRunner(db.ReaderConnection);
-            foreach (var name in new[] { "G_NODE", "G_EDGE", "VW_NODE", "LDG", "PLAINSPARSE" })
+            var version = await runner.RunAsync("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)", new Policy(), default);
+            string[] ledger = (int)version.Rows[0][0]! >= 16 ? ["LDG"] : [];
+            foreach (var name in new[] { "G_NODE", "G_EDGE", "VW_NODE", "PLAINSPARSE" }.Concat(ledger))
                 Assert.NotNull(catalog.Find(new TableName("dbo", name)));
             foreach (var o in catalog.All)
             {
