@@ -82,3 +82,6 @@ They need evidence, not claims: (a) the login's effective permissions printed fr
 
 ## Gaps
 Paddle/Stripe Managed Payments India eligibility; Smithery listing rules; Cursor requirements; ChatGPT rules read only from third-party guides; sqlglot untested; approver evidence list is my synthesis, needs 2-3 real SME IT conversations; masking bypass behaviours listed are design categories, not yet run against any implementation.
+
+## Correction, 2026-12-25
+The claims above that nobody does lineage masking or attack-tested masking on SQL Server are wrong: sql-safe-mcp (github.com/proprock/sql-safe-mcp, docs/security-model.md) documents both, with a hostile T-SQL corpus. Its docs/tools.md says it rejects GROUP BY, functions, CTEs and subqueries. Read from its docs, not run.

@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Docent.Core/Docent.Core.csproj" />
+    <Project Path="src/Docent.Gate/Docent.Gate.csproj" />
+    <Project Path="src/Docent.Server/Docent.Server.csproj" />
+    <Project Path="src/Docent.SqlServer/Docent.SqlServer.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Docent.Attack.Tests/Docent.Attack.Tests.csproj" />
+    <Project Path="tests/Docent.Gate.Tests/Docent.Gate.Tests.csproj" />
+    <Project Path="tests/Docent.Server.Tests/Docent.Server.Tests.csproj" />
+    <Project Path="tests/Docent.SqlServer.Tests/Docent.SqlServer.Tests.csproj" />
+  </Folder>
+</Solution>

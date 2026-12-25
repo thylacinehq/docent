@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: SQL Server ${{ matrix.sql }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sql: ["2017", "2019", "2022", "2025"]
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:${{ matrix.sql }}-latest
+        env:
+          ACCEPT_EULA: "Y"
+          # Throwaway password for a container that lives only for this job.
+          MSSQL_SA_PASSWORD: Ci_Only_Pa55!
+        ports:
+          - 1433:1433
+    env:
+      # The test fixture waits until the server accepts logins.
+      DOCENT_TEST_SA: Server=127.0.0.1,1433;User ID=sa;Password=Ci_Only_Pa55!;TrustServerCertificate=True
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test Docent.slnx

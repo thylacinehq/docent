@@ -3,3 +3,12 @@ obj/
 *.user
 .vs/
 .idea/
+docent.yaml
+*.jsonl
+.env
+*.jsonl.head
+*.jsonl.lock
+dist/
+docent-dictionary.yaml
+docent-login.sql
+docent-dashboard.html

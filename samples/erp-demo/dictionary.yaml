@@ -1,0 +1,234 @@
+# Meanings for the DocentDemo schema. Denied tables are deliberately not described.
+tables:
+  dbo.TBL_STATE_MST:
+    description: "GST state codes. 96 means outside India (export)."
+    columns:
+      ST_CD: "GST state code; 32 is Kerala, the company's home state"
+      ST_NM: "State name"
+  dbo.TBL_ACC_GRP:
+    description: "Ledger account groups."
+    columns:
+      GRP_TYP: "A asset, L liability, I income, E expense"
+  dbo.TBL_ACC_MST:
+    description: "Chart of accounts."
+    columns:
+      ACC_ID: "1001 cash, 1002 bank, 1100 debtors, 2001 creditors, 13xx input GST, 21xx output GST, 4001 domestic sales, 4002 export sales, 4003 sales returns, 5001 purchases"
+  dbo.TBL_SMAN_MST:
+    description: "Salesmen."
+    columns:
+      COMM_PER: "Commission percent on net taxable sales"
+  dbo.TBL_WH_MST:
+    description: "Godowns (warehouses)."
+  dbo.TBL_CUST_MST:
+    description: "Customer master. IDs 181-200 are UAE export customers."
+    columns:
+      CUST_CD: "Customer code"
+      CUST_NM: "Customer name"
+      CONT_PERSON: "Contact person"
+      ST_CD: "GST state code"
+      GSTIN: "Indian GST number; empty for unregistered and export customers"
+      TRN_NO: "UAE tax registration number"
+      PAN_NO: "Income tax PAN"
+      MOB_NO: "Mobile number"
+      EMAIL_ID: "Email address"
+      CR_LMT: "Credit limit in rupees"
+      CR_DAYS: "Credit period in days"
+      SMAN_ID: "Salesman in charge"
+      ACTIVE_FLG: "Y active, N inactive"
+  dbo.TBL_SUPP_MST:
+    description: "Supplier master."
+    columns:
+      SUPP_CD: "Supplier code"
+      SUPP_NM: "Supplier name"
+      GSTIN: "Supplier GST number"
+      BANK_AC_NO: "Bank account for payments"
+      IFSC_CD: "Bank branch code"
+      CR_DAYS: "Credit period given to us, in days"
+  dbo.TBL_ITEM_GRP:
+    description: "Item groups."
+  dbo.TBL_ITEM_MST:
+    description: "Item master."
+    columns:
+      UOM: "Unit of measure"
+      HSN_CD: "HSN code for GST"
+      GST_PER: "GST rate percent"
+      PUR_RT: "Base purchase rate"
+      SAL_RT: "Base selling rate"
+      REORD_LVL: "Reorder when total stock is at or below this"
+      SUPP_ID: "Usual supplier"
+  dbo.TBL_SO_HDR:
+    description: "Sales order header."
+    columns:
+      STATUS_CD: "O open, P part billed, C closed, X cancelled"
+      DUE_DT: "Promised delivery date"
+  dbo.TBL_SO_DTL:
+    description: "Sales order lines. Pending quantity is ORD_QTY minus INV_QTY, only for status O or P."
+    columns:
+      ORD_QTY: "Quantity ordered"
+      INV_QTY: "Quantity already billed"
+  dbo.TBL_SI_HDR:
+    description: "Sales invoice (bill) header. Exclude rows with CANCEL_FLG = 'Y' from every total."
+    columns:
+      SI_NO: "Bill number"
+      SI_DT: "Bill date"
+      SO_ID: "Sales order, if billed against one"
+      DUE_DT: "Payment due date"
+      TAXBL_AMT: "Value before GST; use this for sales figures"
+      CGST_AMT: "Central GST, intra-state bills"
+      SGST_AMT: "State GST, intra-state bills"
+      IGST_AMT: "Integrated GST, inter-state bills"
+      RND_AMT: "Round off to whole rupees"
+      NET_AMT: "Bill value including GST"
+      CANCEL_FLG: "Y cancelled, N valid"
+      REMARKS: "Free text"
+  dbo.TBL_SI_DTL:
+    description: "Sales invoice lines. Join to the header to drop cancelled bills."
+    columns:
+      RATE: "Selling rate per unit"
+      DISC_PER: "Line discount percent"
+      TAXBL_AMT: "Line value after discount, before GST"
+      TAX_AMT: "GST on the line"
+      COST_RT: "Unit cost at time of sale; margin is TAXBL_AMT minus QTY * COST_RT"
+  dbo.TBL_SR_HDR:
+    description: "Sales returns (credit notes), each against one bill. Deduct from sales for net sales and from the bill balance for outstanding."
+    columns:
+      SR_DT: "Return date"
+      NET_AMT: "Credit value including GST"
+  dbo.TBL_SR_DTL:
+    description: "Sales return lines."
+  dbo.TBL_PO_HDR:
+    description: "Purchase order header."
+    columns:
+      STATUS_CD: "O open, P part received, C closed"
+      EXP_DT: "Expected delivery date"
+  dbo.TBL_PO_DTL:
+    description: "Purchase order lines."
+    columns:
+      ORD_QTY: "Quantity ordered"
+      RCVD_QTY: "Quantity received"
+  dbo.TBL_PI_HDR:
+    description: "Purchase invoice header."
+    columns:
+      TAXBL_AMT: "Value before GST"
+      NET_AMT: "Bill value including GST"
+      DUE_DT: "Payment due date"
+  dbo.TBL_PI_DTL:
+    description: "Purchase invoice lines."
+  dbo.TBL_RCPT:
+    description: "Money received from customers. A receipt with no adjustment rows is an advance."
+    columns:
+      RCPT_DT: "Receipt date"
+      PAY_MODE: "CASH, CHQ, NEFT or UPI"
+      AMT: "Amount received"
+  dbo.TBL_RCPT_ADJ:
+    description: "Which bills each receipt settles."
+    columns:
+      ADJ_AMT: "Amount set against the bill"
+  dbo.TBL_PMT:
+    description: "Payments to suppliers."
+    columns:
+      AMT: "Amount paid"
+  dbo.TBL_PMT_ADJ:
+    description: "Which purchase bills each payment settles."
+    columns:
+      ADJ_AMT: "Amount set against the bill"
+  dbo.TBL_STK_LEDGER:
+    description: "Every stock movement. Stock on a date is the sum of IN_QTY minus OUT_QTY up to that date."
+    columns:
+      TRN_TYP: "OB opening, PI purchase, SI sale, SR sales return"
+      REF_ID: "ID of the source document for TRN_TYP"
+      RATE: "Cost rate; value stock at the weighted average of OB and PI rows"
+  dbo.TBL_GL_TRN:
+    description: "General ledger, double entry. Balance of an account is the sum of DR_AMT minus CR_AMT."
+    columns:
+      VCH_TYP: "OB opening, SI sales, SR return, PI purchase, RCPT receipt, PMT payment, JV journal"
+      PARTY_TYP: "C customer, S supplier"
+      PARTY_ID: "CUST_ID or SUPP_ID according to PARTY_TYP"
+      DR_AMT: "Debit"
+      CR_AMT: "Credit"
+      NARR: "Narration"
+  dbo.VW_SALES_REG:
+    description: "Sales lines with customer and item, cancelled bills already removed. Returns are not deducted."
+    columns:
+      TAXBL_AMT: "Line value before GST"
+      COST_AMT: "Cost of the line"
+  dbo.VW_CUST_OS:
+    description: "Unpaid sales bills with balance today, after all receipts and returns. Advances are not set off."
+    columns:
+      BAL_AMT: "Balance still unpaid"
+      RCVD_AMT: "Received against the bill"
+      RET_AMT: "Returned value"
+  dbo.VW_STK_BAL:
+    description: "Current stock quantity by item and godown."
+    columns:
+      BAL_QTY: "Quantity in hand"
+
+# How the tables join. The AI is told these; views need none.
+joins:
+  - { from: dbo.TBL_SI_DTL, to: dbo.TBL_SI_HDR, columns: { SI_ID: SI_ID }, note: "Bill lines to their bill" }
+  - { from: dbo.TBL_SI_DTL, to: dbo.TBL_ITEM_MST, columns: { ITEM_ID: ITEM_ID } }
+  - { from: dbo.TBL_SI_HDR, to: dbo.TBL_CUST_MST, columns: { CUST_ID: CUST_ID } }
+  - { from: dbo.TBL_SI_HDR, to: dbo.TBL_SMAN_MST, columns: { SMAN_ID: SMAN_ID }, note: "Salesman who raised the bill" }
+  - { from: dbo.TBL_SR_HDR, to: dbo.TBL_SI_HDR, columns: { SI_ID: SI_ID }, note: "Each return is against one bill" }
+  - { from: dbo.TBL_SR_DTL, to: dbo.TBL_SR_HDR, columns: { SR_ID: SR_ID } }
+  - { from: dbo.TBL_SO_DTL, to: dbo.TBL_SO_HDR, columns: { SO_ID: SO_ID } }
+  - { from: dbo.TBL_SO_DTL, to: dbo.TBL_ITEM_MST, columns: { ITEM_ID: ITEM_ID } }
+  - { from: dbo.TBL_SO_HDR, to: dbo.TBL_CUST_MST, columns: { CUST_ID: CUST_ID } }
+  - { from: dbo.TBL_PI_DTL, to: dbo.TBL_PI_HDR, columns: { PI_ID: PI_ID } }
+  - { from: dbo.TBL_PI_HDR, to: dbo.TBL_SUPP_MST, columns: { SUPP_ID: SUPP_ID } }
+  - { from: dbo.TBL_PO_DTL, to: dbo.TBL_PO_HDR, columns: { PO_ID: PO_ID } }
+  - { from: dbo.TBL_PO_HDR, to: dbo.TBL_SUPP_MST, columns: { SUPP_ID: SUPP_ID } }
+  - { from: dbo.TBL_ITEM_MST, to: dbo.TBL_ITEM_GRP, columns: { GRP_ID: GRP_ID } }
+  - { from: dbo.TBL_RCPT, to: dbo.TBL_CUST_MST, columns: { CUST_ID: CUST_ID } }
+  - { from: dbo.TBL_RCPT_ADJ, to: dbo.TBL_RCPT, columns: { RCPT_ID: RCPT_ID } }
+  - { from: dbo.TBL_RCPT_ADJ, to: dbo.TBL_SI_HDR, columns: { SI_ID: SI_ID }, note: "Which bill the money settles" }
+  - { from: dbo.TBL_PMT, to: dbo.TBL_SUPP_MST, columns: { SUPP_ID: SUPP_ID } }
+  - { from: dbo.TBL_PMT_ADJ, to: dbo.TBL_PMT, columns: { PMT_ID: PMT_ID } }
+  - { from: dbo.TBL_PMT_ADJ, to: dbo.TBL_PI_HDR, columns: { PI_ID: PI_ID } }
+  - { from: dbo.TBL_STK_LEDGER, to: dbo.TBL_ITEM_MST, columns: { ITEM_ID: ITEM_ID } }
+  - { from: dbo.TBL_STK_LEDGER, to: dbo.TBL_WH_MST, columns: { WH_ID: WH_ID } }
+  - { from: dbo.TBL_GL_TRN, to: dbo.TBL_ACC_MST, columns: { ACC_ID: ACC_ID } }
+  - { from: dbo.TBL_ACC_MST, to: dbo.TBL_ACC_GRP, columns: { GRP_ID: GRP_ID } }
+
+# Approved queries, shown with the tables they read. Docent does not start if one is refused.
+examples:
+  - question: "Monthly taxable sales and bill count since 1 April 2026"
+    sql: |
+      SELECT YEAR(SI_DT) AS YR, MONTH(SI_DT) AS MTH, COUNT(*) AS BILLS, SUM(TAXBL_AMT) AS TAXABLE
+      FROM dbo.TBL_SI_HDR
+      WHERE CANCEL_FLG = 'N' AND SI_DT >= '20260401'
+      GROUP BY YEAR(SI_DT), MONTH(SI_DT)
+      ORDER BY YR, MTH
+  - question: "Which pending sales orders are past their promised delivery date on 30 November 2026?"
+    sql: |
+      SELECT o.SO_NO, o.DUE_DT, c.CUST_NM, SUM((d.ORD_QTY - d.INV_QTY) * d.RATE) AS PENDING_VALUE
+      FROM dbo.TBL_SO_HDR o
+      JOIN dbo.TBL_SO_DTL d ON d.SO_ID = o.SO_ID
+      JOIN dbo.TBL_CUST_MST c ON c.CUST_ID = o.CUST_ID
+      WHERE o.STATUS_CD IN ('O', 'P') AND o.DUE_DT < '20261130'
+      GROUP BY o.SO_NO, o.DUE_DT, c.CUST_NM
+      HAVING SUM(d.ORD_QTY - d.INV_QTY) > 0
+      ORDER BY o.DUE_DT
+  - question: "Stock quantity in hand in each godown"
+    sql: |
+      SELECT w.WH_NM, SUM(s.IN_QTY - s.OUT_QTY) AS QTY
+      FROM dbo.TBL_STK_LEDGER s
+      JOIN dbo.TBL_WH_MST w ON w.WH_ID = s.WH_ID
+      GROUP BY w.WH_NM
+      ORDER BY w.WH_NM
+  - question: "Which suppliers did we pay the most in November 2026?"
+    sql: |
+      SELECT TOP 10 s.SUPP_NM, SUM(p.AMT) AS PAID
+      FROM dbo.TBL_PMT p
+      JOIN dbo.TBL_SUPP_MST s ON s.SUPP_ID = p.SUPP_ID
+      WHERE p.PMT_DT >= '20261101' AND p.PMT_DT < '20261201'
+      GROUP BY s.SUPP_NM
+      ORDER BY PAID DESC
+  - question: "Sales returns by customer since 1 April 2026"
+    sql: |
+      SELECT c.CUST_NM, COUNT(*) AS RETURN_NOTES, SUM(r.TAXBL_AMT) AS TAXABLE
+      FROM dbo.TBL_SR_HDR r
+      JOIN dbo.TBL_CUST_MST c ON c.CUST_ID = r.CUST_ID
+      WHERE r.SR_DT >= '20260401'
+      GROUP BY c.CUST_NM
+      ORDER BY TAXABLE DESC

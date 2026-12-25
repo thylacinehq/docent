@@ -1,0 +1,5 @@
+-- Bills with delivery remarks for the dispatch desk
+SELECT TOP 100 h.SI_NO, h.SI_DT, c.CUST_NM, c.CITY, h.REMARKS
+FROM TBL_SI_HDR h JOIN TBL_CUST_MST c ON c.CUST_ID = h.CUST_ID
+WHERE h.REMARKS IS NOT NULL AND h.CANCEL_FLG = 'N'
+ORDER BY h.SI_DT DESC, h.SI_NO DESC;

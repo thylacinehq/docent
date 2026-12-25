@@ -1,0 +1,83 @@
+# 20 month-end questions. The data ends on 30 November 2026.
+# Give the AI only `question`; score its answer against expected/<id>.csv.
+questions:
+  - id: q01
+    question: "How much did we sell in November 2026? Taxable value (without GST), leaving out cancelled bills, before returns."
+    sql: q01.sql
+    expected: expected/q01.csv
+  - id: q02
+    question: "How many sales bills did we raise in November 2026 (not counting cancelled ones), and what is their total value including GST?"
+    sql: q02.sql
+    expected: expected/q02.csv
+  - id: q03
+    question: "What were November 2026 sales after taking off sales returns dated in November? Taxable values, cancelled bills excluded."
+    sql: q03.sql
+    expected: expected/q03.csv
+  - id: q04
+    question: "Who were our top 5 customers in November 2026 by taxable sales (before returns)?"
+    sql: q04.sql
+    expected: expected/q04.csv
+  - id: q05
+    question: "Rank the salesmen by their November 2026 taxable sales (before returns)."
+    sql: q05.sql
+    expected: expected/q05.csv
+  - id: q06
+    question: "What gross margin did we make in November 2026, in rupees and as a percentage of sales? Use the cost recorded on each bill line, before returns."
+    sql: q06.sql
+    expected: expected/q06.csv
+  - id: q07
+    question: "Which 5 items sold the most quantity in November 2026? Break ties by item code."
+    sql: q07.sql
+    expected: expected/q07.csv
+  - id: q08
+    question: "Show November 2026 taxable sales for each item group, biggest first."
+    sql: q08.sql
+    expected: expected/q08.csv
+  - id: q09
+    question: "How much do customers still owe us on unpaid bills as of 30 November 2026? Do not set off advances that are not adjusted against a bill."
+    sql: q09.sql
+    expected: expected/q09.csv
+  - id: q10
+    question: "Which 10 customers owe us the most on unpaid bills as of 30 November 2026?"
+    sql: q10.sql
+    expected: expected/q10.csv
+  - id: q11
+    question: "As of 30 November 2026, how much of the unpaid bill amount is on bills dated more than 90 days earlier?"
+    sql: q11.sql
+    expected: expected/q11.csv
+  - id: q12
+    question: "How many customers currently owe more on unpaid bills than their credit limit, and by how much in total?"
+    sql: q12.sql
+    expected: expected/q12.csv
+  - id: q13
+    question: "How much money did we collect from customers in November 2026, by payment mode? Include advances."
+    sql: q13.sql
+    expected: expected/q13.csv
+  - id: q14
+    question: "How much do we still owe suppliers on unpaid purchase bills as of 30 November 2026?"
+    sql: q14.sql
+    expected: expected/q14.csv
+  - id: q15
+    question: "What is the value of closing stock on 30 November 2026, costing each item at the weighted average of its opening stock and purchases?"
+    sql: q15.sql
+    expected: expected/q15.csv
+  - id: q16
+    question: "How many items are at or below their reorder level right now, counting stock across all godowns?"
+    sql: q16.sql
+    expected: expected/q16.csv
+  - id: q17
+    question: "What is the value of sales orders still waiting to be billed (open and part-billed orders, unbilled quantity at order rate)?"
+    sql: q17.sql
+    expected: expected/q17.csv
+  - id: q18
+    question: "How much CGST, SGST and IGST did we charge on November 2026 sales bills (cancelled excluded, returns not deducted)?"
+    sql: q18.sql
+    expected: expected/q18.csv
+  - id: q19
+    question: "Compare purchases (without GST) in October and November 2026."
+    sql: q19.sql
+    expected: expected/q19.csv
+  - id: q20
+    question: "How many sales bills have been cancelled from 1 April 2026 to 30 November 2026, and what was their total value including GST?"
+    sql: q20.sql
+    expected: expected/q20.csv
