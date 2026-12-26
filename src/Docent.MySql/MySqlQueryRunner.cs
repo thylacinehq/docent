@@ -8,6 +8,15 @@ using MySqlConnector;
 namespace Docent.MySql;
 
 /// <summary>
+/// A value of a masked column that has no .NET form (a partly zero date, a very long decimal). It is not a
+/// string, so the masker hides all of it instead of showing its last characters.
+/// </summary>
+public sealed record UnshownValue(string Text)
+{
+    public override string ToString() => Text;
+}
+
+/// <summary>
 /// Runs gate-approved SQL. It does not check the SQL itself. MySQL has no estimated-cost governor, so
 /// <see cref="Policy.QueryCostLimit"/> is not applied; the time limit is.
 /// </summary>
@@ -93,11 +102,12 @@ public sealed class MySqlQueryRunner(string connectionString) : IQueryRunner
             var rows = new List<IReadOnlyList<object?>>();
             var charsLeft = (long)policy.MaxChars;
             var truncated = false;
+            var budget = new MaskedBudget(policy);
 
             while (await reader.ReadAsync(ct))
             {
                 // A row that does not fit is dropped whole: a cut value could slip past the masker.
-                if (rows.Count >= policy.MaxRows || ReadRow(reader, ref charsLeft) is not { } row)
+                if (rows.Count >= policy.MaxRows || ReadRow(reader, ref charsLeft, budget) is not { } row)
                 {
                     truncated = true;
                     break;
@@ -133,7 +143,7 @@ public sealed class MySqlQueryRunner(string connectionString) : IQueryRunner
     }
 
     /// <summary>Null when the row does not fit in the character budget.</summary>
-    private static object?[]? ReadRow(MySqlDataReader reader, ref long charsLeft)
+    private static object?[]? ReadRow(MySqlDataReader reader, ref long charsLeft, MaskedBudget masked)
     {
         var row = new object?[reader.FieldCount];
         var left = charsLeft;
@@ -149,14 +159,25 @@ public sealed class MySqlQueryRunner(string connectionString) : IQueryRunner
             if (value is MySqlDateTime date)
                 value = date.IsValidDateTime ? date.GetDateTime() : string.Create(CultureInfo.InvariantCulture,
                     $"{date.Year:0000}-{date.Month:00}-{date.Day:00}");
-            row[i] = value;
-
-            left -= value switch
+            var size = value switch
             {
                 string text => text.Length,
                 byte[] bytes => bytes.Length * 2L,
                 _ => Convert.ToString(value, CultureInfo.InvariantCulture)?.Length ?? 0,
             };
+            if (masked.Fixed(i))
+            {
+                masked.RawLeft -= size;
+                if (masked.RawLeft < 0) return null;
+                size = MaskedBudget.Cost;
+                // A number or date that had to be written as text.
+                if (value is string converted && (type.Contains("DECIMAL", StringComparison.OrdinalIgnoreCase)
+                        || type.Contains("DATE", StringComparison.OrdinalIgnoreCase)
+                        || type.Contains("TIME", StringComparison.OrdinalIgnoreCase)))
+                    value = new UnshownValue(converted);
+            }
+            row[i] = value;
+            left -= size;
             if (left < 0) return null;
         }
 

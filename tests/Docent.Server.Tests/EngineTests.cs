@@ -27,8 +27,20 @@ public class EngineTests
         Assert.Throws<ConfigException>(() => Parse(yaml));
 
     [Fact]
-    public void MySql_refuses_to_start_until_it_has_a_query_check() =>
-        Assert.Throws<ConfigException>(() => Wiring.Create(Engine.MySql));
+    public void MySql_is_wired_to_its_own_query_check() =>
+        Assert.IsType<Docent.MySql.Gate.MySqlQueryGate>(Wiring.Create(Engine.MySql).Gate);
+
+    [Fact]
+    public void The_AI_is_told_what_the_MySql_check_refuses()
+    {
+        var policy = new Policy { MaskColumns = [new(new("erp", "customers"), "phone")] };
+        var text = DocentTools.QueryDescription(policy, Engine.MySql);
+        foreach (var rule in new[]
+            { "database.table", "comments", "double quotes", "backslashes", "||", "WITH RECURSIVE", "USING", "UNION ALL", "IS NULL" })
+            Assert.Contains(rule, text);
+        Assert.Contains("MySQL", DocentTools.InstructionsFor(Engine.MySql));
+        Assert.DoesNotContain("SQL Server", text);
+    }
 
     [Fact]
     public void The_AI_is_told_which_database_it_is_writing_for()

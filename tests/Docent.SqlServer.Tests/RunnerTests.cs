@@ -186,13 +186,14 @@ public sealed class RunnerTests(ErpDatabase db)
 
     [LiveTheory]
     [InlineData("WAITFOR DELAY '00:00:30'; SELECT 1 /*marker_wait*/", "marker_wait")]
-    [InlineData("SELECT COUNT_BIG(*) FROM sys.all_columns a CROSS JOIN sys.all_columns b CROSS JOIN sys.all_columns c /*marker_cpu*/", "marker_cpu")]
+    // Four copies: with three, a fast machine finished inside the limit on SQL Server 2017.
+    [InlineData("SELECT COUNT_BIG(*) FROM sys.all_columns a CROSS JOIN sys.all_columns b CROSS JOIN sys.all_columns c CROSS JOIN sys.all_columns d /*marker_cpu*/", "marker_cpu")]
     // A row arrives at once, then nothing: the per-read timeout alone would not catch a slow trickle.
     [InlineData("SELECT 1; WAITFOR DELAY '00:00:30' /*marker_late*/", "marker_late")]
     public async Task A_timeout_stops_the_query_on_the_server(string sql, string marker)
     {
         var clock = Stopwatch.StartNew();
-        var message = await Failure(sql, Default with { TimeoutMs = 1000 });
+        var message = await Failure(sql, Default with { TimeoutMs = 1000, QueryCostLimit = 0 });
         Assert.Contains("longer than 1000 ms", message);
         Assert.True(clock.ElapsedMilliseconds < 8000, $"took {clock.ElapsedMilliseconds} ms");
         await AssertNotRunning(marker);

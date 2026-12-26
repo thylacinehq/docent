@@ -148,11 +148,11 @@ public sealed class ResultMasker : IResultMasker
         switch (value)
         {
             case null or DBNull or bool or DateTime or DateTimeOffset or DateOnly or TimeOnly or TimeSpan or Guid
-                or byte or short or int:
+                or byte or sbyte or short or ushort or int:
                 return value;
             case string text:
                 return ScanText(text, recognizers);
-            case long or decimal or float or double:
+            case uint or long or ulong or decimal or float or double:
             {
                 // Identity numbers are sometimes stored as numbers. Only whole numbers can be one, and
                 // phone-like amounts are left alone.

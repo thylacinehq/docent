@@ -95,6 +95,20 @@ public class MaskerTests
         Assert.Throws<QueryFailedException>(() => masker.Mask(result, [], new Policy { PiiPacks = ["mars"] }));
     }
 
+    // The types MySQL's driver gives for TINYINT, unsigned integers and BIT.
+    [Fact]
+    public void Unsigned_and_small_integers_are_treated_like_the_signed_ones()
+    {
+        foreach (var value in new object[] { (sbyte)-5, (ushort)9, 4000000000u, 12500000000UL })
+            Assert.Equal(value, One(value));
+        Assert.Equal("[AADHAAR REDACTED]", One(234123412346UL));
+        Assert.Equal("****", One(234123412346UL, masked: true));
+    }
+
+    [Fact]
+    public void A_masked_value_that_is_not_text_shows_none_of_itself() =>
+        Assert.Equal("****", One(new Version(1234, 5678), masked: true));
+
     [Fact]
     public void Masks_only_listed_ordinal_and_keeps_shape()
     {

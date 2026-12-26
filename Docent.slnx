@@ -3,6 +3,7 @@
     <Project Path="src/Docent.Core/Docent.Core.csproj" />
     <Project Path="src/Docent.Gate/Docent.Gate.csproj" />
     <Project Path="src/Docent.MySql/Docent.MySql.csproj" />
+    <Project Path="src/Docent.MySql.Gate/Docent.MySql.Gate.csproj" />
     <Project Path="src/Docent.Postgres/Docent.Postgres.csproj" />
     <Project Path="src/Docent.Postgres.Gate/Docent.Postgres.Gate.csproj" />
     <Project Path="src/Docent.Server/Docent.Server.csproj" />
@@ -12,6 +13,7 @@
     <Project Path="tests/Docent.Attack.Tests/Docent.Attack.Tests.csproj" />
     <Project Path="tests/Docent.EndToEnd.Tests/Docent.EndToEnd.Tests.csproj" />
     <Project Path="tests/Docent.Gate.Tests/Docent.Gate.Tests.csproj" />
+    <Project Path="tests/Docent.MySql.Gate.Tests/Docent.MySql.Gate.Tests.csproj" />
     <Project Path="tests/Docent.MySql.Tests/Docent.MySql.Tests.csproj" />
     <Project Path="tests/Docent.Postgres.Gate.Tests/Docent.Postgres.Gate.Tests.csproj" />
     <Project Path="tests/Docent.Postgres.Tests/Docent.Postgres.Tests.csproj" />

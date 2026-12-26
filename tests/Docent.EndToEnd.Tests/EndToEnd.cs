@@ -203,6 +203,11 @@ public static class Flow
             Assert.NotEmpty(query);
         }
 
+        // What whoever runs the client sees names no server, database or password.
+        var shown = string.Join('\n', stderr);
+        Assert.DoesNotContain(db.Name, shown);
+        Assert.DoesNotContain(db.Password, shown);
+
         var audit = await DocentAsync(null, "", "verify-audit", Path.Combine(dir, "docent-audit.jsonl"));
         Assert.True(audit.Exit == 0, audit.Out);
         var report = await DocentAsync(db.ReaderConnection, "", "report", "--config", config);

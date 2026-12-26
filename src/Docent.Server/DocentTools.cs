@@ -110,7 +110,35 @@ public sealed class DocentTools(Session s)
         + "A rejected query returns the reason; fix the SQL and try again.\n"
         + AnswerRule;
 
-    private static string MySqlDescription(Policy policy) => throw new NotSupportedException();
+    private static string MySqlDescription(Policy policy) =>
+        "Run one read-only SELECT against MySQL. Write SQL that will be accepted:\n"
+        + "- Exactly one SELECT statement (WITH ... SELECT is fine, WITH RECURSIVE is not). No INSERT/UPDATE/DELETE/DDL, "
+        + "SET, CALL, SHOW, EXPLAIN, FOR UPDATE, FOR SHARE or INTO.\n"
+        + "- No comments or optimizer hints, no double quotes, backslashes, variables (@x), || or | operators, -> or "
+        + "->> operators. Text in '...', names in `...`. Outside text use plain ASCII. For LIKE use ESCAPE '!'.\n"
+        + "- Name every table as database.table, exactly as returned by list_tables, with the same upper and lower "
+        + "case; a bare name is refused. No system databases (mysql, information_schema, performance_schema, sys).\n"
+        + "- Put a name that is a reserved word, or starts with a digit, in backticks. No spaces around the dot.\n"
+        + "- Only common built-in functions, written without a space before the parenthesis; no user-defined "
+        + "functions, JSON_TABLE or other functions in FROM. REPEAT, SPACE, LPAD and RPAD need literal sizes up to 1000.\n"
+        + "- CAST types: SIGNED, UNSIGNED, CHAR, DECIMAL, DATE, DATETIME, TIME, DOUBLE, FLOAT. Numbers in plain form, "
+        + "no 0x literals. INTERVAL as in INTERVAL 1 DAY.\n"
+        + "- Joins: [INNER] JOIN or LEFT JOIN with ON, or CROSS JOIN (put it last). No RIGHT, NATURAL, STRAIGHT_JOIN, "
+        + "USING, LATERAL, index hints or parentheses around joins. No PARTITION (...) or named WINDOW.\n"
+        + "- A common table expression must not be named like a table or view.\n"
+        + "- List the columns you need instead of *. A table with a hidden column rejects *, and * is refused when the "
+        + "result would hold a masked or free-text column.\n"
+        + ProtectedColumns(policy)
+        + (policy.MaskColumns.Count > 0 ? "- IS NULL and IS NOT NULL on a masked column are accepted.\n" : "")
+        + (policy.MaskColumns.Count + policy.TextColumns.Count > 0
+            ? "- UNION, EXCEPT and INTERSECT without ALL cannot return a masked or free-text column; UNION ALL can put one "
+              + "only with the same type of column (or quoted text, for a text column), and then LIMIT, OVER and "
+              + "GROUP_CONCAT are refused.\n"
+            : "")
+        + "- There is no cost limit, only a time limit: filter and aggregate, and give every join its condition. "
+        + "Results are capped.\n"
+        + "A rejected query returns the reason; fix the SQL and try again.\n"
+        + AnswerRule;
 
     private static string ProtectedColumns(Policy policy) =>
         (policy.AllowGroupByMasked

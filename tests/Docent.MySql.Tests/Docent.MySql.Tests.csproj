@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Docent.MySql\Docent.MySql.csproj" />
+    <ProjectReference Include="..\..\src\Docent.MySql.Gate\Docent.MySql.Gate.csproj" />
+    <ProjectReference Include="..\..\src\Docent.Gate\Docent.Gate.csproj" />
     <ProjectReference Include="..\..\src\Docent.Core\Docent.Core.csproj" />
   </ItemGroup>
 

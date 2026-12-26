@@ -2,6 +2,13 @@
 
 Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change the config or the commands.
 
+## 0.3.0 (unreleased)
+
+- MySQL 8.0.19 and newer is supported: set `engine: mysql`, or run `docent init --engine mysql`. It is the newest and weaker than the SQL Server support; the README lists where. MariaDB is not supported and is refused. Existing configs need no change.
+- MySQL has the protections listed under 0.2.0: changed tables stop queries until a restart, tables indexed or partitioned on a protected column are refused, and `UNION ALL` and grouping over protected columns cannot turn row order or a type conversion into a way to read them.
+- On every database, rows that are reordered to hide masked values now count values as tied ignoring accents and character width, as well as case.
+- Unsigned integers are scanned like other integers, as amounts and not as text.
+
 ## 0.2.0 (unreleased)
 
 - PostgreSQL 15 and newer is supported: set `engine: postgres`, or run `docent init --engine postgres`. It is newer than the SQL Server support and weaker in places; the README lists where. Without `engine:` a config still means SQL Server, and existing configs need no change.

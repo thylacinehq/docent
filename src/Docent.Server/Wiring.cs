@@ -1,5 +1,7 @@
 using Docent.Core;
 using Docent.Gate;
+using Docent.MySql;
+using Docent.MySql.Gate;
 using Docent.Postgres;
 using Docent.Postgres.Gate;
 using Docent.SqlServer;
@@ -21,7 +23,7 @@ internal static class Wiring
             },
             connection => new SqlServerQueryRunner(connection),
             (database, login, schemas, policy) =>
-                LeastPrivilegeScript.For(database, login, schemas, policy.DenyTables, policy.DenyColumns)),
+                SqlServer.LeastPrivilegeScript.For(database, login, schemas, policy.DenyTables, policy.DenyColumns)),
         Engine.Postgres => Parts(
             new PostgresQueryGate(),
             (connection, policy) => new PostgresPreflight(connection, policy),
@@ -33,7 +35,19 @@ internal static class Wiring
             connection => new PostgresQueryRunner(connection),
             (database, login, schemas, policy) =>
                 PostgresLoginScript.For(database, login, schemas, policy.DenyTables, policy.DenyColumns)),
-        _ => throw new ConfigException("engine: mysql is not available in this build."),
+        // No default database: every table is written with its database, as list_tables gives it.
+        Engine.MySql => Parts(
+            new MySqlQueryGate(),
+            (connection, policy) => new MySqlPreflight(connection, policy),
+            async (connection, ct) =>
+            {
+                var catalog = await MySqlCatalog.LoadAsync(connection, ct);
+                return new LoadedCatalog(catalog, [.. catalog.Excluded.Select(e => (e.Name, e.Reason))]);
+            },
+            connection => new MySqlQueryRunner(connection),
+            (database, login, schemas, policy) => MySql.LeastPrivilegeScript.For(
+                database, login, schemas, policy.DenyTables, policy.DenyColumns)),
+        _ => throw new ConfigException($"Unknown engine {engine}."),
     };
 
     private static Components Parts(

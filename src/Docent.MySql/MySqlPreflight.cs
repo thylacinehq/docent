@@ -42,7 +42,17 @@ public sealed partial class MySqlPreflight(string connectionString, Policy? poli
             var settings = Connections.Settings(connectionString);
             var database = settings.Database;
             await using var connection = Connections.Create(connectionString, noDatabase: true);
-            await connection.OpenPlainAsync(ct);
+            // Asked first: MariaDB has neither the settings nor the variables that follow.
+            await connection.OpenAsync(ct);
+            var server = (await connection.ReadAsync("SELECT VERSION()", r => r.GetString(0), ct))[0];
+            if (server.Contains("MariaDB", StringComparison.OrdinalIgnoreCase))
+            {
+                const string refused = "the server is MariaDB, which is not supported: these checks were written for MySQL";
+                return new PreflightReport(false, [refused],
+                    $"Docent permission check\n\nUNSAFE: Docent will not serve this server.\n  - {refused}\n");
+            }
+
+            await connection.ExecuteAsync($"SET SESSION sql_mode = '{MySqlQueryRunner.SqlMode}'", ct);
             await connection.ExecuteAsync("SET SESSION max_execution_time = 30000, lock_wait_timeout = 10", ct);
 
             var who = (await connection.ReadAsync(
@@ -57,9 +67,7 @@ public sealed partial class MySqlPreflight(string connectionString, Policy? poli
             if (who[3].Length > 0) findings.Add("logged in through a proxy user");
             if (who[4] is not ("NONE" or "")) findings.Add("has active roles");
             if (who[5].Length > 0) findings.Add("the server has mandatory_roles, which every login holds");
-            if (who[2].Contains("MariaDB", StringComparison.OrdinalIgnoreCase))
-                findings.Add("the server is MariaDB, which these checks were not written for");
-            else if (!Version.TryParse(who[2].Split('-')[0], out var version) || version < new Version(8, 0, 19))
+            if (!Version.TryParse(who[2].Split('-')[0], out var version) || version < new Version(8, 0, 19))
                 findings.Add("the server is older than MySQL 8.0.19");
             if (database.Length == 0 || Connections.SystemDatabases.Contains(database, StringComparer.OrdinalIgnoreCase))
                 findings.Add("the connection string must name a Database that is not a system database");

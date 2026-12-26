@@ -68,11 +68,11 @@ jobs:
   mysql:
     name: MySQL ${{ matrix.mysql }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mysql: ["8.4"]
+        mysql: ["8.0.19", "8.4"]
     services:
       mysql:
         image: mysql:${{ matrix.mysql }}
@@ -95,5 +95,9 @@ jobs:
       - run: >-
           docker exec ${{ job.services.mysql.id }} mysql -uroot -pCi_Only_Pa55
           -e "GRANT PROXY ON ''@'' TO 'root'@'%' WITH GRANT OPTION"
-      - run: dotnet test tests/Docent.MySql.Tests
+      # Drops and recreates the databases erp and hr, so only ever against a throwaway server.
+      - run: dotnet test tests/Docent.MySql.Gate.Tests
+      # Its fixture needs invisible columns (8.0.23), and on 8.0.19 a grant to the anonymous account does not apply.
+      - if: matrix.mysql == '8.4'
+        run: dotnet test tests/Docent.MySql.Tests
       - run: dotnet test tests/Docent.EndToEnd.Tests
