@@ -17,7 +17,7 @@ public static class McpHost
                 Name = "docent",
                 Version = typeof(McpHost).Assembly.GetName().Version?.ToString(3) ?? "0",
             },
-            ServerInstructions = DocentTools.Instructions,
+            ServerInstructions = DocentTools.InstructionsFor(session.Engine),
             ToolCollection = tools,
         };
         options.Filters.Request.CallToolFilters.Add(next => async (request, token) =>

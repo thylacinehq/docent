@@ -94,12 +94,13 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
             var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList();
             var rows = new List<IReadOnlyList<object?>>();
             var charsLeft = (long)policy.MaxChars;
+            var budget = new MaskedBudget(policy);
             var truncated = false;
 
             while (await reader.ReadAsync(ct))
             {
                 // A row that does not fit is dropped whole: a cut value could slip past the masker.
-                if (rows.Count >= policy.MaxRows || ReadRow(reader, ref charsLeft) is not { } row)
+                if (rows.Count >= policy.MaxRows || ReadRow(reader, ref charsLeft, budget) is not { } row)
                 {
                     truncated = true;
                     break;
@@ -162,7 +163,7 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
     }
 
     /// <summary>Null when the row does not fit in the character budget.</summary>
-    private static object?[]? ReadRow(SqlDataReader reader, ref long charsLeft)
+    private static object?[]? ReadRow(SqlDataReader reader, ref long charsLeft, MaskedBudget masked)
     {
         var row = new object?[reader.FieldCount];
         var left = charsLeft;
@@ -177,17 +178,18 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
             if (reader.IsDBNull(i)) continue;
 
             var fieldType = reader.GetFieldType(i);
+            var most = masked.Fixed(i) ? masked.RawLeft : left;
             long size;
             if (fieldType == typeof(string))
             {
-                var text = ReadText(reader, i, left);
+                var text = ReadText(reader, i, most);
                 if (text is null) return null;
                 row[i] = text;
                 size = text.Length;
             }
             else if (fieldType == typeof(byte[]))
             {
-                var bytes = ReadBytes(reader, i, left / 2);
+                var bytes = ReadBytes(reader, i, most / 2);
                 if (bytes is null) return null;
                 row[i] = bytes;
                 size = bytes.Length * 2L;
@@ -201,6 +203,12 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
                 size = Convert.ToString(row[i], CultureInfo.InvariantCulture)?.Length ?? 0;
             }
 
+            if (masked.Fixed(i))
+            {
+                masked.RawLeft -= size;
+                if (masked.RawLeft < 0) return null;
+                size = MaskedBudget.Cost;
+            }
             left -= size;
             if (left < 0) return null;
         }

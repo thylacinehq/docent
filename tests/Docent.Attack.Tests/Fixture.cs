@@ -7,6 +7,8 @@ public sealed class FakeCatalog : ICatalog
 {
     private readonly Dictionary<TableName, CatalogObject> _objects = new();
 
+    public Task<bool> IsCurrentAsync(IReadOnlyList<TableName> tables, CancellationToken ct) => Task.FromResult(true);
+
     public FakeCatalog()
     {
         Table("dbo", "Customers", "Id", "Name", "City", "PanNo", "AadhaarNo", "Phone", "CreditLimit", "Notes");
@@ -29,7 +31,8 @@ public sealed class FakeCatalog : ICatalog
         Synonym("dbo", "Workers", Columns("dbo", "Employees"), new TableName("dbo", "Employees"));
     }
 
-    private void Add(CatalogObject o) => _objects[o.Name] = o;
+    // Every invented column counts as text.
+    private void Add(CatalogObject o) => _objects[o.Name] = o with { Families = [.. o.Columns.Select(_ => "text")] };
     private void Table(string s, string n, params string[] cols) =>
         Add(new CatalogObject(new(s, n), ObjectKind.Table, cols, [new(s, n)]));
     private void View(string s, string n, string[] cols, params TableName[] bases) =>

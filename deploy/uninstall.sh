@@ -60,7 +60,7 @@ if [ $dry = yes ]; then
 elif [ $purge = yes ]; then
   for g in $(getent group | awk -F: '/^docent-l-/{print $1}'); do run groupdel "$g"; done
   run rm -rf /etc/docent /var/lib/docent
-  echo "uninstall: configuration and audit logs deleted. Drop the SQL logins (docent_<level>) on SQL Server."
+  echo "uninstall: configuration and audit logs deleted. Drop the database logins (docent_<level>) on your database server."
 else
   echo "uninstall: kept /etc/docent (holds connection strings) and /var/lib/docent (audit logs). --purge deletes them."
 fi

@@ -8,7 +8,8 @@ umask 022
 usage() {
   cat >&2 <<'END'
 docent-admin [--dry-run] <command>            --dry-run: say what would change, change nothing
-docent-admin add-level <level> [--database <name>] [--schemas dbo,sales]   (again: re-apply permissions, rewrite a deleted login script)
+docent-admin add-level <level> [--engine sqlserver|postgres|mysql] [--database <name>] [--schemas dbo,sales]
+                                               (again: re-apply permissions, rewrite a deleted login script)
 docent-admin set-connection <level>            reads the connection string without showing it
 docent-admin add-user <name> <level> <key.pub> add a person, or change their level or key
 docent-admin remove-user <name>                take access away; the audit log is kept
@@ -40,10 +41,13 @@ add_level() {
   level=$1; shift
   valid "$level"
   database=YourDatabase
-  schemas=dbo
+  # Empty means: what `docent init` picks for the engine.
+  schemas=
+  engine=
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case $1 in
+      --engine) case $2 in sqlserver | postgres | mysql) engine=$2 ;; *) die "engine must be sqlserver, postgres or mysql" ;; esac ;;
       --database) database=$2 ;;
       --schemas) schemas=$2 ;;
       *) usage ;;
@@ -51,7 +55,7 @@ add_level() {
     shift 2
   done
   if [ "$dry" = yes ]; then
-    echo "Would create group docent-l-$level and /etc/docent/levels/$level (database $database, schemas $schemas)."
+    echo "Would create group docent-l-$level and /etc/docent/levels/$level (engine ${engine:-sqlserver}, database $database, schemas ${schemas:-default})."
     return
   fi
   getent group "docent-l-$level" >/dev/null || groupadd -r "docent-l-$level"
@@ -61,13 +65,13 @@ add_level() {
   if [ ! -f "$dir/docent.yaml" ] || [ ! -f "$dir/docent-login.sql" ]; then
     unpack=$(mktemp -d)
     DOTNET_BUNDLE_EXTRACT_BASE_DIR="$unpack" /usr/local/lib/docent/docent init --dir "$dir" \
-      --database "$database" --login "docent_$level" --schemas "$schemas"
+      --database "$database" --login "docent_$level" ${engine:+--engine "$engine"} ${schemas:+--schemas "$schemas"}
     rm -rf "$unpack"
     sed -i 's|^audit_file: docent-audit\.jsonl.*|audit_file: audit/docent-audit.jsonl   # keep as it is: one log per person|' "$dir/docent.yaml"
   fi
   [ -f "$dir/connection" ] || install -m 0640 /dev/null "$dir/connection"
   perms "$level"
-  echo "Level '$level' is in $dir. Run its docent-login.sql on SQL Server, then: docent-admin set-connection $level"
+  echo "Level '$level' is in $dir. Run its docent-login.sql on the database server, then: docent-admin set-connection $level"
 }
 
 set_connection() {

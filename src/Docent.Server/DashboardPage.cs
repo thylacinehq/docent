@@ -86,7 +86,7 @@ internal static partial class DashboardPage
         Add("<ol>");
         foreach (var row in data.Rows) Add(Entry(row, When));
         Add("</ol></section>");
-        Add(Protection(data.Policy));
+        Add(Protection(data.Policy, data.Engine));
         Add("</main></body></html>");
         return html.ToString();
     }
@@ -180,7 +180,7 @@ internal static partial class DashboardPage
         if (Is("No such table")) return "It asked about a table that is off limits or does not exist.";
         if (Is("unknown table or view")) return "It named a table that is not available.";
         if (Is("system schemas")) return "It tried to read the database’s internal tables.";
-        if (Is("database and ")) return "It tried to reach another database or server.";
+        if (Is("database and |database names")) return "It tried to reach another database or server.";
         if (Is("NOLOCK")) return "It asked to read unsaved data, which the policy does not allow.";
         if (Is("function |table function |method ")) return "It used a database function that is not on the allowed list.";
         if (Is("could not parse|unknown column|write |use a plain|'.*' (?:is ambiguous|cannot be matched)|column '.*' is ambiguous"))
@@ -188,7 +188,7 @@ internal static partial class DashboardPage
         return "Docent could not confirm the query was safe, so it did not run.";
     }
 
-    private static string Protection(Policy p)
+    private static string Protection(Policy p, Engine engine)
     {
         var s = new StringBuilder("<aside><h2>What is protected</h2>");
         void Group(string title, string meaning, int count, IEnumerable<string> items)
@@ -216,8 +216,9 @@ internal static partial class DashboardPage
         Limit("Characters per query", N(p.MaxChars));
         Limit("Time per query", Seconds(p.TimeoutMs));
         Limit("Wait for a lock", Seconds(p.LockTimeoutMs));
-        Limit("Estimated cost", p.QueryCostLimit == 0 ? "no limit" : "up to " + N(p.QueryCostLimit));
-        Limit("Unsaved data (NOLOCK)", p.AllowNoLock ? "may be read" : "not read");
+        Limit("Estimated cost", engine == Engine.MySql ? "no limit (MySQL has none)"
+            : p.QueryCostLimit == 0 ? "no limit" : "up to " + N(p.QueryCostLimit));
+        if (engine == Engine.SqlServer) Limit("Unsaved data (NOLOCK)", p.AllowNoLock ? "may be read" : "not read");
         Limit("Grouping by masked", p.AllowGroupByMasked ? "allowed" : "not allowed");
         Limit("Scans results for", H(string.Join(", ", p.PiiPacks.Select(x => x == "uae" ? "UAE" : x == "india" ? "Indian" : x).Append("email"))));
         s.Append("</dl><p class=\"note\">From the policy file as it is now; a running server uses the one it started with. "

@@ -2,9 +2,19 @@
 
 Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change the config or the commands.
 
+## 0.2.0 (unreleased)
+
+- PostgreSQL 15 and newer is supported: set `engine: postgres`, or run `docent init --engine postgres`. It is newer than the SQL Server support and weaker in places; the README lists where. Without `engine:` a config still means SQL Server, and existing configs need no change.
+- `docent init` takes `--engine`, and `docent-admin add-level` in the install kit does too.
+- Fixed a serious leak: masks are applied by column position from the schema read at startup, so after columns changed, `SELECT *` could return a masked column in clear. A query on anything changed since startup now returns nothing until Docent is restarted.
+- Fixed a serious leak (SQL Server): `UNION ALL` with a column of another type could return a free-text mobile number in full, or the end of a masked binary value.
+- Fixed leaks through row order (an index on a protected column, ties in `UNION ALL`, groups of a masked column). New key `allow_index_order_leak`; by default such tables are refused on SQL Server.
+- Where a result is cut at `max_chars` no longer depends on how long masked values are.
+- `docent serve` no longer writes object names, paths or server details to stderr; they go to `docent-serve.log` beside the audit log.
+
 ## 0.1.3 (2026-12-26)
 
-- Fixed a serious leak: an XQuery path in `.value()`, such as `sql:column(...)`, could read masked, free-text and denied columns in clear. Only the paths used to join strings are allowed now. All earlier versions are affected.
+- Fixed a serious leak: an XQuery path in `.value()`, such as `sql:column(...)`, could read masked, free-text and denied columns in clear. Only the paths used to join strings are allowed now.
 - `GO` is refused, because SQL Server would run it as a procedure call.
 - The install kit's `docent-admin` refuses names that contain a line break.
 

@@ -99,6 +99,7 @@ public static class ProofReport
         Line();
         Line($"Generated {DateTimeOffset.UtcNow:O} by Docent {typeof(ProofReport).Assembly.GetName().Version?.ToString(3)}.");
         Line("Docent reduces risk; it does not remove it.");
+        Line($"Database engine: {Engines.Name(config.Engine)}.");
 
         Line();
         Line("## 1. Database permissions");
@@ -139,10 +140,12 @@ public static class ProofReport
         Line($"- Masked columns: {List(policy.MaskColumns.Select(c => $"{c.Table}.{c.Column}"))}");
         Line($"- Free-text columns (selectable and pattern-scanned; no functions or filters): {List(policy.TextColumns.Select(c => $"{c.Table}.{c.Column}"))}");
         Line($"- PII recogniser packs: {List(policy.PiiPacks)}");
-        Line($"- NOLOCK allowed: {(policy.AllowNoLock ? "yes (queries may read uncommitted data)" : "no")}");
+        if (config.Engine == Engine.SqlServer)
+            Line($"- NOLOCK allowed: {(policy.AllowNoLock ? "yes (queries may read uncommitted data)" : "no")}");
         Line($"- GROUP BY on masked columns: {(policy.AllowGroupByMasked ? "yes (reveals how often each value occurs)" : "no")}");
         Line($"- Limits: {policy.MaxRows} rows, {policy.MaxChars} characters, {policy.TimeoutMs} ms per query, {policy.LockTimeoutMs} ms lock wait, "
-            + (policy.QueryCostLimit == 0 ? "no query cost limit" : $"estimated query cost up to {policy.QueryCostLimit}"));
+            + (config.Engine == Engine.MySql ? "no query cost limit (MySQL has none, so only the time limit stops an expensive query)"
+                : policy.QueryCostLimit == 0 ? "no query cost limit" : $"estimated query cost up to {policy.QueryCostLimit}"));
 
         Line();
         Line("## 3. Masking self-test");
@@ -165,7 +168,7 @@ public static class ProofReport
         Line("## 4. Where data goes");
         Line();
         Line("- The AI application (the MCP client) starts Docent on this machine and talks to it over stdin and stdout.");
-        Line("- Docent connects to SQL Server with the connection string in the environment variable "
+        Line($"- Docent connects to {Engines.Name(config.Engine)} with the connection string in the environment variable "
             + $"`{config.ConnectionEnv}`. Docent does not write it to any file.");
         Line("- **Rows that a query returns, table and column names, and dictionary descriptions go to the AI application, "
             + "and from there to its AI provider.** Masking applies to the listed columns and to recognised patterns only; "

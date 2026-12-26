@@ -13,6 +13,6 @@ using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 
 return await Cli.RunAsync(
-    args, Wiring.Create(),
+    args, Wiring.Create,
     new CliContext(Console.In, stdout, stderr, Environment.GetEnvironmentVariable),
     stop.Token);

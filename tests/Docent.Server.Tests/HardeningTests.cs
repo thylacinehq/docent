@@ -89,6 +89,23 @@ public class CliFailureTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, "deny_tables: []", "fake: login can write")]
+    [InlineData(true, "deny_tables: [dbo.SecretPayroll]", "SecretPayroll")]
+    public async Task Serve_keeps_the_detail_from_stderr_and_logs_it_beside_the_audit_log(bool safe, string yaml, string detail)
+    {
+        var (exit, output, error) = await CliRun.RunAsync(_dir, CliRun.Fakes(safe), yaml, "serve");
+
+        Assert.NotEqual(Cli.Ok, exit);
+        Assert.Equal("", output);
+        Assert.DoesNotContain(detail, error);
+        Assert.DoesNotContain(_dir.Path, error);
+        var log = _dir.File("docent-serve.log");
+        Assert.Contains(detail, File.ReadAllText(log));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(log));
+    }
+
+    [Theory]
     [InlineData("--login")]
     [InlineData("--database")]
     [InlineData("--dir")]

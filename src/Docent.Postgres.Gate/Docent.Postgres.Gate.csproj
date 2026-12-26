@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Docent.Core\Docent.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- libpg_query: PostgreSQL's own parser. MIT wrapper, BSD-3 library, PostgreSQL-licensed parser code. -->
+    <PackageReference Include="pgsqlparser" Version="[2.1.0]" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

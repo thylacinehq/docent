@@ -7,6 +7,8 @@ namespace Docent.Gate;
 /// <summary>What has been worked out about views during one check.</summary>
 internal sealed class ViewTraces
 {
+    /// <summary>A UNION ALL with a protected column was read, in the query or in a view.</summary>
+    public bool ProtectedUnion { get; set; }
     public Dictionary<TableName, IReadOnlyList<Col>> Done { get; } = [];
     public HashSet<TableName> Open { get; } = [];
     /// <summary>Columns produced by expanding * so far.</summary>

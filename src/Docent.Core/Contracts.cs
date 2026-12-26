@@ -35,13 +35,24 @@ public sealed record Policy
     /// it comes back as a stable keyed label so two different values never merge. Reveals frequency.
     /// </summary>
     public bool AllowGroupByMasked { get; init; }
+    /// <summary>
+    /// Off by default: a table with an index sorted by a protected column is then refused (SQL Server), because
+    /// the order of rows can show how the hidden values rank.
+    /// </summary>
+    public bool AllowIndexOrderLeak { get; init; }
+    /// <summary>
+    /// Set per query by the server: result positions that count a fixed amount towards <see cref="MaxChars"/>,
+    /// so the cut-off does not depend on how long a masked value is.
+    /// </summary>
+    public IReadOnlyList<int> FixedCostColumns { get; init; } = [];
     public int MaxRows { get; init; } = 500;
     public int MaxChars { get; init; } = 100_000;
     public int TimeoutMs { get; init; } = 15_000;
     public int LockTimeoutMs { get; init; } = 3_000;
     /// <summary>
-    /// SQL Server refuses to start a query whose estimated cost is above this (QUERY_GOVERNOR_COST_LIMIT).
-    /// 0 turns the check off.
+    /// A query the database estimates to cost more than this is not started. SQL Server
+    /// (QUERY_GOVERNOR_COST_LIMIT) and PostgreSQL (EXPLAIN) count in unrelated units; MySQL has no such
+    /// limit and ignores it. 0 turns the check off.
     /// </summary>
     public int QueryCostLimit { get; init; } = 1000;
     /// <summary>Recogniser packs for the result scan, for example "india", "uae".</summary>
@@ -88,6 +99,16 @@ public sealed record Policy
 
         return this with { DenyColumns = deny, MaskColumns = mask, TextColumns = text };
     }
+
+    /// <summary>
+    /// Whether rows read from this object may come in an order that follows a denied, masked or free-text
+    /// column. Call it on the policy that covers computed columns.
+    /// </summary>
+    public bool OrderShowsProtected(CatalogObject found) => !AllowIndexOrderLeak && found.IndexKeys.Any(key =>
+        DenyColumns.Concat(MaskColumns).Concat(TextColumns).Any(rule =>
+            string.Equals(rule.Column, key.Column, StringComparison.OrdinalIgnoreCase)
+            // A rule written for a synonym is a rule about the columns of its table.
+            && (rule.Table.Equals(key.Table) || (found.Kind == ObjectKind.Synonym && rule.Table.Equals(found.Name)))));
 }
 
 public enum ObjectKind { Table, View, Synonym }
@@ -116,6 +137,15 @@ public sealed record CatalogObject(
 
     /// <summary>For a table, or a synonym for one, its computed columns.</summary>
     public IReadOnlyList<ComputedColumn> Computed { get; init; } = [];
+
+    /// <summary>
+    /// The type family of each column, in the order of <see cref="Columns"/>. Values of one family convert to each
+    /// other without failing or changing kind. Empty means unknown.
+    /// </summary>
+    public IReadOnlyList<string> Families { get; init; } = [];
+
+    /// <summary>Columns of the tables behind this object whose order the rows read from it can follow.</summary>
+    public IReadOnlyList<ColumnName> IndexKeys { get; init; } = [];
 }
 
 public interface ICatalog
@@ -123,10 +153,20 @@ public interface ICatalog
     /// <summary>Null means unknown or not fully resolvable. Callers must reject such objects.</summary>
     CatalogObject? Find(TableName name);
     IReadOnlyList<CatalogObject> All { get; }
+
+    /// <summary>
+    /// Reads the database again. True only if these objects, and every view, function and synonym they
+    /// read through, still have the columns and definitions they had at load. Masks and denials are tied to
+    /// that snapshot, so nothing may be returned otherwise. A catalog that cannot tell answers false.
+    /// </summary>
+    Task<bool> IsCurrentAsync(IReadOnlyList<TableName> tables, CancellationToken ct) => Task.FromResult(false);
 }
 
-/// <summary>One output column of an allowed query that must be masked, by zero-based ordinal.</summary>
-public sealed record MaskedOutput(int Ordinal, ColumnName Source);
+/// <summary>
+/// One output column of an allowed query that the masker treats specially, by zero-based ordinal. With FreeText
+/// it is pattern-scanned like any other, but anything in it that is not text is redacted.
+/// </summary>
+public sealed record MaskedOutput(int Ordinal, ColumnName Source, bool FreeText = false);
 
 public sealed record GateDecision(
     bool Allowed,
@@ -134,6 +174,15 @@ public sealed record GateDecision(
     IReadOnlyList<TableName> Tables,
     IReadOnlyList<MaskedOutput> Masked)
 {
+    /// <summary>Output columns holding free text, which are not in <see cref="Masked"/>.</summary>
+    public IReadOnlyList<MaskedOutput> FreeText { get; init; } = [];
+
+    /// <summary>
+    /// Not null when the database's row order would follow hidden values, so the server must reorder the
+    /// masked rows. It lists the output positions the query sorts by.
+    /// </summary>
+    public IReadOnlyList<int>? SortTies { get; init; }
+
     public static GateDecision Reject(string reason) => new(false, reason, [], []);
 }
 

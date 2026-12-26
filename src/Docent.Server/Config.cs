@@ -14,15 +14,17 @@ public sealed record DocentConfig(
     Policy Policy,
     string ConnectionEnv,
     string AuditFile,
-    string? DictionaryFile);
+    string? DictionaryFile,
+    Engine Engine = Engine.SqlServer);
 
 public static partial class ConfigLoader
 {
     private static readonly string[] Keys =
     [
         "connection_env", "audit_file", "dictionary", "deny_tables", "deny_columns", "mask_columns", "text_columns",
-        "allow_nolock", "allow_group_by_masked", "max_rows", "max_chars", "timeout_ms", "lock_timeout_ms", "query_cost_limit",
-        "pii_packs",
+        "allow_nolock", "allow_group_by_masked", "allow_index_order_leak",
+        "max_rows", "max_chars", "timeout_ms", "lock_timeout_ms", "query_cost_limit",
+        "pii_packs", "engine",
     ];
 
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
@@ -41,6 +43,8 @@ public static partial class ConfigLoader
         var root = Yaml.Root(yaml, "config");
         var map = Yaml.Map(root, "config", Keys);
         var d = new Policy();
+        var engine = map.TryGetValue("engine", out var en)
+            ? Engines.Parse(Yaml.Str(en, "engine")) : Engine.SqlServer;
 
         var env = map.TryGetValue("connection_env", out var e) ? Yaml.Str(e, "connection_env") : "DOCENT_CONNECTION";
         // The value is not echoed: people paste connection strings here by mistake.
@@ -67,19 +71,29 @@ public static partial class ConfigLoader
         List<ColumnName> Columns(string key) => map.TryGetValue(key, out var n)
             ? [.. Yaml.List(n, key).Select(s => Names.Column(s, key))] : [];
 
+        var nolock = map.TryGetValue("allow_nolock", out var a) && Yaml.Bool(a, "allow_nolock");
+        if (nolock && engine != Engine.SqlServer)
+            throw new ConfigException($"allow_nolock is a SQL Server setting; remove it for {Engines.Name(engine)}.");
+        var cost = Int("query_cost_limit", Engines.DefaultCostLimit(engine), 0, Engines.MaxCostLimit(engine));
+        // Accepting a number that nothing applies would look like protection.
+        if (cost != 0 && engine == Engine.MySql)
+            throw new ConfigException("MySQL has no estimated-cost limit; remove query_cost_limit or set it to 0.");
+
         var policy = new Policy
         {
             DenyTables = Tables("deny_tables"),
             DenyColumns = Columns("deny_columns"),
             MaskColumns = Columns("mask_columns"),
             TextColumns = Columns("text_columns"),
-            AllowNoLock = map.TryGetValue("allow_nolock", out var a) && Yaml.Bool(a, "allow_nolock"),
+            AllowNoLock = nolock,
             AllowGroupByMasked = map.TryGetValue("allow_group_by_masked", out var g) && Yaml.Bool(g, "allow_group_by_masked"),
+            AllowIndexOrderLeak = map.TryGetValue("allow_index_order_leak", out var io)
+                && Yaml.Bool(io, "allow_index_order_leak"),
             MaxRows = Int("max_rows", d.MaxRows, 1, 100_000),
             MaxChars = Int("max_chars", d.MaxChars, 1_000, 10_000_000),
             TimeoutMs = Int("timeout_ms", d.TimeoutMs, 100, 600_000),
             LockTimeoutMs = Int("lock_timeout_ms", d.LockTimeoutMs, 0, 600_000),
-            QueryCostLimit = Int("query_cost_limit", d.QueryCostLimit, 0, 1_000_000),
+            QueryCostLimit = cost,
             PiiPacks = packs,
         };
 
@@ -87,7 +101,8 @@ public static partial class ConfigLoader
             policy,
             env,
             map.TryGetValue("audit_file", out var af) ? Resolve(af, "audit_file") : Path.GetFullPath("docent-audit.jsonl", baseDir),
-            map.TryGetValue("dictionary", out var df) ? Resolve(df, "dictionary") : null);
+            map.TryGetValue("dictionary", out var df) ? Resolve(df, "dictionary") : null,
+            engine);
     }
 
     /// <summary>

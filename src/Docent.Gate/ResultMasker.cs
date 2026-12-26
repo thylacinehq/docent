@@ -89,14 +89,17 @@ public sealed class ResultMasker : IResultMasker
         recognizers.Add(Email);
 
         var sources = new Dictionary<int, ColumnName>();
-        foreach (var output in masked) sources[output.Ordinal] = output.Source;
-        if (sources.Keys.Any(o => o < 0 || o >= result.Columns.Count)
+        foreach (var output in masked.Where(m => !m.FreeText)) sources[output.Ordinal] = output.Source;
+        var freeText = masked.Where(m => m.FreeText).Select(m => m.Ordinal).ToHashSet();
+        if (masked.Any(m => m.Ordinal < 0 || m.Ordinal >= result.Columns.Count)
             || result.Rows.Any(r => r.Count != result.Columns.Count))
             throw new QueryFailedException("The result did not match the masking plan. No data was returned.");
 
         var rows = result.Rows
             .Select(row => (IReadOnlyList<object?>)row
-                .Select((value, i) => !sources.TryGetValue(i, out var source) ? Scan(value, recognizers)
+                .Select((value, i) => !sources.TryGetValue(i, out var source)
+                    // Free text that arrives as anything else was converted, past what the patterns can read.
+                    ? freeText.Contains(i) && value is not (null or DBNull or string) ? Redacted : Scan(value, recognizers)
                     : policy.AllowGroupByMasked ? Label(value, source)
                     : Partial(value, recognizers))
                 .ToList())

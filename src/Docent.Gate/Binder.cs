@@ -8,6 +8,9 @@ namespace Docent.Gate;
 /// <summary>A column of a FROM source or a query result, with the rule that follows its value.</summary>
 internal sealed record Col(string? Name, ColumnName? Mask = null, ColumnName? Deny = null, ColumnName? Text = null)
 {
+    /// <summary>The type family, when the value is known to have one.</summary>
+    public string? Family { get; init; }
+
     /// <summary>The column whose rule lets this value be copied as it is, but not used.</summary>
     public ColumnName? CopyOnly => Mask ?? Text;
 }
@@ -34,6 +37,8 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
 
     public HashSet<TSqlFragment> Seen { get; } = new(ReferenceEqualityComparer.Instance);
     public HashSet<TableName> Tables { get; } = [];
+    /// <summary>The queries that group on a masked column, so their rows come in the order of hidden values.</summary>
+    public HashSet<QuerySpecification> LabelGroups { get; } = new(ReferenceEqualityComparer.Instance);
 
     private static bool Same(string? a, string? b) =>
         string.Equals(a?.TrimEnd(), b?.TrimEnd(), StringComparison.OrdinalIgnoreCase);
@@ -168,9 +173,21 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
                     // Equal values get equal labels, so a typed-in guess must not share a masked column.
                     throw new Rejected("with allow_group_by_masked, UNION ALL cannot mix a masked column with other values");
                 }
+                // The server converts every part to one type. A protected value converted to another kind
+                // gets past the masker, and whether the conversion fails can depend on it.
+                if (!InView && left.Where((c, i) => (c.CopyOnly ?? right[i].CopyOnly) is not null
+                        && (c.Family is null || c.Family != right[i].Family)).Any())
+                    throw new Rejected("UNION ALL can put a masked or free-text column only with columns or quoted "
+                        + "text of the same type; keep it in its own query");
+                // Rows that tie in a sort over a union can come in the order of their values, so also one that is
+                // hidden against one the caller typed.
+                traces.ProtectedUnion |= left.Concat(right).Any(c => c.CopyOnly is not null || c.Deny is not null);
                 // Mask and Text are both kept: the output is masked, and the text rules still apply.
                 var merged = left.Select((c, i) =>
-                    new Col(c.Name, c.Mask ?? right[i].Mask, c.Deny ?? right[i].Deny, c.Text ?? right[i].Text)).ToList();
+                    new Col(c.Name, c.Mask ?? right[i].Mask, c.Deny ?? right[i].Deny, c.Text ?? right[i].Text)
+                    {
+                        Family = c.Family == right[i].Family ? c.Family : null,
+                    }).ToList();
                 Tail(binary, merged, outer, null);
                 if (query.ForClause is not null) NoMask(merged, "FOR XML");
                 return merged;
@@ -218,6 +235,8 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
         foreach (var (source, column) in grouped)
             if (!copied.Any(c => ReferenceEquals(c.Source, source) && ReferenceEquals(c.Column, column)))
                 throw new Rejected($"masked column {column.Mask!.Table}.{column.Mask.Column} can be in GROUP BY only if it is also selected");
+
+        if (grouped.Count > 0) LabelGroups.Add(spec);
 
         // Also inside EXISTS: DISTINCT compares rows, and OFFSET then tells how many differed.
         if (distinct) NoMask(outputs, "SELECT DISTINCT");
@@ -330,7 +349,10 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
             return found with { Name = alias ?? column.MultiPartIdentifier.Identifiers[^1].Value };
         }
 
-        return new Col(alias, Deny: Expression(scalar.Expression, scope));
+        return new Col(alias, Deny: Expression(scalar.Expression, scope))
+        {
+            Family = scalar.Expression is StringLiteral { Collation: null } ? "text" : null,
+        };
     }
 
     /// <summary>SQL Server's own limit for one select list.</summary>
@@ -809,6 +831,10 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
         var found = catalog.Find(asked);
         if (found is null || !found.Name.Equals(asked)) throw new Rejected($"unknown table or view '{asked}'");
 
+        if (!InView && policy.OrderShowsProtected(found))
+            throw new Rejected($"'{found.Name}' cannot be queried: an index behind it is sorted by a protected column, "
+                + "so the order of rows would show its values. `docent check` tells the operator which");
+
         var columns = Columns(found);
         return new Source(alias ?? name, alias is null ? found.Name : null, columns);
     }
@@ -873,7 +899,9 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
             var denied = deny.FirstOrDefault(c => Same(c.Column, column)) ?? from?.Deny;
             var masked = from?.Mask ?? mask.FirstOrDefault(c => Same(c.Column, column));
             var free = from?.Text ?? text.FirstOrDefault(c => Same(c.Column, column));
-            return denied is null ? new Col(column, masked, Text: free) : new Col(column, Deny: denied);
+            var family = found.Families.Count == found.Columns.Count ? found.Families[i] : null;
+            return (denied is null ? new Col(column, masked, Text: free) : new Col(column, Deny: denied))
+                with { Family = family };
         }).ToList();
     }
 

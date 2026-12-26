@@ -8,7 +8,7 @@ namespace Docent.SqlServer;
 /// <summary>An object the catalog left out, so queries naming it are rejected. For the operator, not the AI.</summary>
 public sealed record ExcludedObject(TableName Name, string Reason);
 
-/// <summary>A snapshot taken at load time. Reload after schema changes.</summary>
+/// <summary>A snapshot taken at load time. Queries on anything changed since are refused until a reload.</summary>
 public sealed partial class SqlServerCatalog : ICatalog
 {
     private readonly Dictionary<TableName, CatalogObject> _objects;
@@ -16,8 +16,14 @@ public sealed partial class SqlServerCatalog : ICatalog
     [GeneratedRegex("^(graph_id|obj_id|from_obj_id|from_id|to_obj_id|to_id)_[0-9A-F]{32}$")]
     private static partial Regex GraphInternalColumn();
 
-    private SqlServerCatalog(IReadOnlyList<CatalogObject> all, IReadOnlyList<ExcludedObject> excluded)
+    private readonly string _connectionString;
+    private readonly SchemaSnapshot _snapshot;
+
+    private SqlServerCatalog(IReadOnlyList<CatalogObject> all, IReadOnlyList<ExcludedObject> excluded,
+        string connectionString, SchemaSnapshot snapshot)
     {
+        _connectionString = connectionString;
+        _snapshot = snapshot;
         All = all;
         Excluded = excluded;
         _objects = all.ToDictionary(o => o.Name);
@@ -39,6 +45,9 @@ public sealed partial class SqlServerCatalog : ICatalog
     {
         await using var connection = Connections.Create(connectionString);
         await connection.OpenAsync(ct);
+
+        // Read first: a change made while the rest is loading then shows as a change.
+        var shapes = await ShapesAsync(connection, null, ct);
 
         var objects = (await connection.ReadAsync("""
             SELECT o.object_id, s.name, o.name, RTRIM(o.type),
@@ -71,6 +80,26 @@ public sealed partial class SqlServerCatalog : ICatalog
             // without marking them hidden, although SELECT * on the view leaves them out.
             .Where(c => !GraphInternalColumn().IsMatch(c.Name))
             .ToLookup(c => c.Id, c => c.Name);
+
+        // Text types convert among themselves without error. Any other type is a family only with itself, size included.
+        var families = (await connection.ReadAsync("""
+            SELECT c.object_id, c.name,
+                   CASE WHEN TYPE_NAME(c.system_type_id) IN (N'char', N'varchar', N'nchar', N'nvarchar', N'text', N'ntext')
+                             THEN N'text'
+                        WHEN TYPE_NAME(c.system_type_id) IN (N'binary', N'varbinary') THEN N'binary'
+                        ELSE CONCAT(c.user_type_id, N':', c.precision, N':', c.scale) END
+            FROM sys.columns c
+            """, r => (Id: r.GetInt32(0), Name: r.GetString(1), Family: r.GetString(2)), ct))
+            .ToDictionary(c => (c.Id, c.Name), c => c.Family);
+
+        var indexKeys = (await connection.ReadAsync("""
+            SELECT DISTINCT i.object_id, c.name
+            FROM sys.indexes i
+            JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id
+            JOIN sys.columns c ON c.object_id = k.object_id AND c.column_id = k.column_id
+            WHERE i.is_disabled = 0 AND i.is_hypothetical = 0 AND (k.key_ordinal > 0 OR k.partition_ordinal > 0)
+            """, r => (Id: r.GetInt32(0), Name: r.GetString(1)), ct)).ToLookup(k => k.Id, k => k.Name);
+        var tableIds = objects.Values.Where(o => o.Type == "U").ToLookup(o => o.Name, o => o.Id);
 
         // With a column set, SELECT * returns it in place of the sparse columns, and it holds their values.
         // Listing the table without them is not enough: a name the gate cannot see here could still bind
@@ -274,6 +303,9 @@ public sealed partial class SqlServerCatalog : ICatalog
                     {
                         Definition = kind == ObjectKind.View ? definitions.GetValueOrDefault(o.Id) : null,
                         Computed = [.. computed[source]],
+                        Families = [.. columns[source].Select(c => families.GetValueOrDefault((source, c)) ?? "")],
+                        IndexKeys = [.. tables.SelectMany(t => tableIds[t].SelectMany(id => indexKeys[id])
+                            .Select(c => new ColumnName(t, c)))],
                     });
                 }
                 catch (Unresolved e)
@@ -283,9 +315,99 @@ public sealed partial class SqlServerCatalog : ICatalog
             }
         }
 
+        // Everything an object reads through, including views and functions in between: any of them can be
+        // altered to return another column under the same name.
+        IReadOnlyList<TableName> Through(int id)
+        {
+            var seen = new HashSet<int>();
+            var left = new Stack<int>([id]);
+            while (left.TryPop(out var next))
+            {
+                if (!objects.ContainsKey(next) || !seen.Add(next)) continue;
+                foreach (var d in dependencies[next])
+                    if (d.Class == 1 && d.To is { } to) left.Push(to);
+                if (synonyms.GetValueOrDefault(next)?.Target is { } target) left.Push(target);
+            }
+            return [.. seen.Select(i => objects[i].Name).Distinct()];
+        }
+
+        var reads = objects.Values.GroupBy(o => o.Name)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<TableName>)[.. g.SelectMany(o => Through(o.Id)).Distinct()]);
+
         return new(
             [.. all.OrderBy(o => o.Name.ToString(), StringComparer.OrdinalIgnoreCase)],
-            [.. excluded.OrderBy(o => o.Name.ToString(), StringComparer.OrdinalIgnoreCase)]);
+            [.. excluded.OrderBy(o => o.Name.ToString(), StringComparer.OrdinalIgnoreCase)],
+            connectionString, new SchemaSnapshot(shapes, reads));
+    }
+
+    public async Task<bool> IsCurrentAsync(IReadOnlyList<TableName> tables, CancellationToken ct)
+    {
+        if (tables.Count == 0) return true;
+        var names = _snapshot.Behind(tables);
+        await using var connection = Connections.Create(_connectionString);
+        await connection.OpenAsync(ct);
+        var now = new Dictionary<TableName, string>();
+        // A command takes about 2100 parameters.
+        foreach (var batch in names.Chunk(500))
+            foreach (var (name, shape) in await ShapesAsync(connection, batch, ct)) now[name] = shape;
+        return _snapshot.Matches(names, now);
+    }
+
+    /// <summary>The columns and definition of the named objects, or of all of them.</summary>
+    private static async Task<Dictionary<TableName, string>> ShapesAsync(
+        SqlConnection connection, TableName[]? names, CancellationToken ct)
+    {
+        var filter = names is null ? "" : " AND (" + string.Join(" OR ",
+            names.Select((_, i) => $"s.name = @s{i} AND o.name = @n{i}")) + ")";
+
+        async Task<List<(TableName, object?[])>> Read(string select, string joins)
+        {
+            await using var command = new SqlCommand($"""
+                SELECT s.name, o.name, o.object_id, {select}
+                FROM sys.objects o
+                JOIN sys.schemas s ON s.schema_id = o.schema_id
+                {joins}
+                WHERE o.is_ms_shipped = 0 AND o.type IN ('U','V','SN','FN','IF','TF','FS','FT','AF','P'){filter}
+                """, connection);
+            for (var i = 0; i < (names?.Length ?? 0); i++)
+            {
+                command.Parameters.AddWithValue($"@s{i}", names![i].Schema);
+                command.Parameters.AddWithValue($"@n{i}", names[i].Name);
+            }
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var rows = new List<(int Object, int Column, TableName Name, object?[] Parts)>();
+            while (await reader.ReadAsync(ct))
+            {
+                var parts = new object?[reader.FieldCount - 3];
+                for (var i = 0; i < parts.Length; i++) parts[i] = reader.GetValue(i + 3);
+                rows.Add((reader.GetInt32(2), parts[0] as int? ?? 0, new(reader.GetString(0), reader.GetString(1)), parts));
+            }
+            // The object id only orders the rows: a table recreated as it was is not a change.
+            return [.. rows.OrderBy(r => r.Object).ThenBy(r => r.Column).Select(r => (r.Name, r.Parts))];
+        }
+
+        var columns = await Read(
+            "c.column_id, c.name, c.system_type_id, c.user_type_id, c.is_hidden, c.is_column_set, k.definition",
+            """
+            LEFT JOIN sys.columns c ON c.object_id = o.object_id
+            LEFT JOIN sys.computed_columns k ON k.object_id = c.object_id AND k.column_id = c.column_id
+            """);
+        var definitions = await Read(
+            "CAST(0 AS int), RTRIM(o.type), m.definition, y.base_object_name",
+            """
+            LEFT JOIN sys.sql_modules m ON m.object_id = o.object_id
+            LEFT JOIN sys.synonyms y ON y.object_id = o.object_id
+            """);
+        // A new index can put rows in the order of a protected column.
+        var keys = await Read(
+            "c.column_id, c.name",
+            """
+            JOIN sys.columns c ON c.object_id = o.object_id AND EXISTS (SELECT 1 FROM sys.index_columns x
+                JOIN sys.indexes i ON i.object_id = x.object_id AND i.index_id = x.index_id
+                WHERE x.object_id = c.object_id AND x.column_id = c.column_id AND i.is_disabled = 0
+                  AND i.is_hypothetical = 0 AND (x.key_ordinal > 0 OR x.partition_ordinal > 0))
+            """);
+        return SchemaSnapshot.Shapes(columns.Concat(definitions).Concat(keys));
     }
 
     // A computed column cannot read a column without naming it, so every name in its expression counts,

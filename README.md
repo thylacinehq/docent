@@ -1,26 +1,49 @@
 # Docent (working name)
 
-A read-only MCP server that lets AI assistants such as Claude, Codex and Cursor answer questions from a Microsoft SQL Server database. It is built for ERP data, where one wrong query or one leaked column matters.
+A read-only MCP server that lets AI assistants such as Claude, Codex and Cursor answer questions from a Microsoft SQL Server or PostgreSQL database. It is built for ERP data, where one wrong query or one leaked column matters.
 
 ```
-AI assistant  <-- MCP -->  Docent  <-- read-only login -->  SQL Server
+AI assistant  <-- MCP -->  Docent  <-- read-only login -->  SQL Server or PostgreSQL
 ```
 
 The assistant never gets the connection string. It sends SQL to Docent, which checks it, runs it, masks the result and records it.
 
-**Version 0.1.3, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
+**Version 0.2.0, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
 
 Docent reduces risk; it does not remove it. Rows you query still go to your AI provider.
 
 ## What it does
 
-- Accepts one SELECT per call, checked with Microsoft's T-SQL parser (ScriptDom). What it cannot parse, it rejects.
+- Accepts one SELECT per call, checked with the database's own grammar: Microsoft's T-SQL parser (ScriptDom) for SQL Server, PostgreSQL's parser (libpg_query) for PostgreSQL. What it cannot parse, it rejects.
 - Refuses to start if the database login can write.
-- Hides the tables and columns you deny (the login script also denies them in SQL Server), and masks the columns you list. A computed column built from one of them is covered too.
-- Refuses a query that SQL Server estimates to be too expensive, and stops one that runs too long.
+- Hides the tables and columns you deny (the login script also shuts them off in the database), and masks the columns you list. A computed column built from one of them is covered too.
+- Refuses a query that the database estimates to be too expensive, and stops one that runs too long.
 - Records each tool call in a hash-chained audit log before the reply is sent.
 - Explains cryptic ERP names to the AI through a data dictionary, with join paths and example queries.
 - Writes a report for whoever approves it, and a live activity page showing what was allowed and refused.
+
+## Databases
+
+One config is for one database. `engine:` in `docent.yaml` picks which kind; without it, it is SQL Server.
+
+| | SQL Server | PostgreSQL |
+|---|---|---|
+| `engine` | `sqlserver` (default) | `postgres` |
+| Versions tested | 2017 to 2025 | 15 and 19 |
+| Denied data | `DENY` | never granted |
+| Cost limit default | 1000 | 1000000 |
+
+MySQL is not available yet: a config with `engine: mysql` is refused.
+
+The SQL Server side has had the most work. PostgreSQL support is newer and weaker in these ways:
+
+- PostgreSQL has no `DENY`. The login script grants everything except what you deny, table by table and column by column. A later `GRANT` to the login or to `PUBLIC` opens it again; `docent check` lists that under its notes and does not block `serve`.
+- Tables and views created later cannot be read until you run the login script again.
+- The login script changes two things for every role on the database, not only Docent's: `PUBLIC` loses `TEMPORARY`, and loses `EXECUTE` on the large object functions that write.
+- While anything is denied, a view that calls a user function is not granted, because what the function reads cannot be traced.
+- Any PostgreSQL login can read the system catalogs (table names, view definitions). Docent's query check refuses them; the database would not.
+- The cost limit is in PostgreSQL's own cost units. The default of 1000000 is a starting guess that has not been tuned on real data.
+- There is no demo database, and no test on real ERP data.
 
 ## Try it on the demo database
 
@@ -28,7 +51,7 @@ Docent reduces risk; it does not remove it. Rows you query still go to your AI p
 
 ## Install
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) to build, and a SQL Server admin to create one login.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) to build, and a database admin to create one login.
 
 **1. Build one file.** Use `win-x64` or `linux-x64`.
 
@@ -44,11 +67,17 @@ The result is `dist/docent` (`dist\docent.exe` on Windows). The machine that run
 docent init --database ERP --schemas dbo --dir my-docent
 ```
 
-It asks whether to allow `NOLOCK`, then writes `docent.yaml`, `docent-dictionary.yaml` and `docent-login.sql`. Files that already exist are kept.
+For PostgreSQL, add `--engine postgres`; the schema is then `public` unless you say otherwise:
 
-To have SQL Server refuse denied data too, fill in `deny_tables` and `deny_columns` in `docent.yaml`, delete `docent-login.sql`, and run the same `init` command again. It reads your config and writes a script with the matching `DENY` statements.
+```sh
+docent init --engine postgres --database erp --schemas public --dir my-docent
+```
 
-**3. Create the login.** Open `docent-login.sql`, replace `CHANGE_ME` with a strong password, and have an admin run it in SSMS or `sqlcmd`. Read its output for errors: if it cannot apply a `DENY`, it grants no `SELECT`.
+For SQL Server it asks whether to allow `NOLOCK`, then writes `docent.yaml`, `docent-dictionary.yaml` and `docent-login.sql`. Files that already exist are kept.
+
+To have the database refuse denied data too, fill in `deny_tables` and `deny_columns` in `docent.yaml`, delete `docent-login.sql`, and run the same `init` command again. It reads your config and writes a script that matches them.
+
+**3. Create the login.** Open `docent-login.sql`, replace `CHANGE_ME` with a strong password, and have an admin run it: for SQL Server in SSMS or `sqlcmd`, for PostgreSQL with `psql -v ON_ERROR_STOP=1` while connected to that database. Read its output for errors: if it cannot shut off denied data, it grants no `SELECT`.
 
 **4. Set the connection string** in an environment variable.
 
@@ -62,7 +91,9 @@ export DOCENT_CONNECTION='Server=db.example.local;Database=ERP;User ID=docent_re
 $env:DOCENT_CONNECTION = 'Server=db.example.local;Database=ERP;User ID=docent_reader;Password=<password>;Encrypt=True'
 ```
 
-If the server uses a self-signed certificate, the connection fails until you install that certificate. `TrustServerCertificate=True` also gets you connected, but then the server's identity is not checked.
+For PostgreSQL the string looks like `Host=db.example.local;Database=erp;Username=docent_reader;Password=<password>;SSL Mode=VerifyFull`.
+
+If a SQL Server uses a self-signed certificate, the connection fails until you install that certificate. `TrustServerCertificate=True` also gets you connected, but then the server's identity is not checked.
 
 **5. Check it.**
 
@@ -71,6 +102,8 @@ docent check --config my-docent/docent.yaml
 ```
 
 Do not go on until it says `RESULT: safe to serve.`
+
+`docent serve` writes only short messages to stderr, which the person using the assistant may see. The details are in `docent-serve.log`, next to the audit log.
 
 **6. Connect your AI client.** For Claude Code:
 
@@ -104,27 +137,35 @@ Unknown keys and bad values stop Docent from starting. So does a denied or maske
 
 | Key | Default | Meaning |
 |---|---|---|
+| `engine` | `sqlserver` | `sqlserver` or `postgres` |
 | `connection_env` | `DOCENT_CONNECTION` | Name of the variable with the connection string |
 | `audit_file` | `docent-audit.jsonl` | Relative to the config file's folder |
 | `dictionary` | none | Data dictionary file |
-| `deny_tables` | `[]` | `schema.table`. Views over them are hidden too. Also denied in SQL Server by the login script |
-| `deny_columns` | `[]` | `schema.table.column`. Any reference is rejected. Also denied in SQL Server by the login script |
+| `deny_tables` | `[]` | `schema.table`. Views over them are hidden too. Also shut off in the database by the login script |
+| `deny_columns` | `[]` | `schema.table.column`. Any reference is rejected. Also shut off in the database by the login script |
 | `mask_columns` | `[]` | Selectable, values come back masked |
 | `text_columns` | `[]` | `schema.table.column` holding free text. Selectable as it is and pattern-scanned; no functions, filters, joins or sorting |
-| `allow_nolock` | `false` | Permits `WITH (NOLOCK)`, which reads uncommitted data |
+| `allow_nolock` | `false` | SQL Server only. Permits `WITH (NOLOCK)`, which reads uncommitted data |
+| `allow_index_order_leak` | `false` | Allows queries where an index is sorted by a denied, masked or free-text column, although row order can then show how the values rank |
 | `allow_group_by_masked` | `false` | Permits GROUP BY on a masked column. Reveals how often values occur |
 | `max_rows` | `500` | Row cap per query |
 | `max_chars` | `100000` | Text cap per query |
 | `timeout_ms` | `15000` | Query time limit |
 | `lock_timeout_ms` | `3000` | Lock wait limit |
-| `query_cost_limit` | `1000` | SQL Server's estimated query cost (`QUERY_GOVERNOR_COST_LIMIT`). Dearer queries are not started. `0` turns it off |
+| `query_cost_limit` | `1000`, PostgreSQL `1000000` | The database's estimated query cost. Dearer queries are not started. `0` turns it off |
 | `pii_packs` | `[india]` | `india`, `uae` |
+
+A masked text value still shows its last characters (and its length), and a masked email address keeps its domain. **Put passwords, password hashes, bank account numbers and anything else that must not be seen in part under `deny_columns`, not `mask_columns`.**
 
 Outside masked columns, Docent looks for email addresses, and with `india` for PAN, GSTIN, Aadhaar and Indian mobile numbers. With `uae` it looks for Emirates ID and UAE mobile numbers. It does not recognise names, addresses, bank accounts or IBANs, so mask those columns.
 
 List remarks, narration and other free-text columns under `text_columns`. That is the protection for IDs typed into free text: without it, SQL functions can rewrite such a value so the result scan no longer recognises it.
 
-### What SQL Server itself refuses
+### What the database itself refuses
+
+PostgreSQL: the login is granted nothing on denied tables and columns, nor on views that read them (through other views, generated columns, partitions and child tables). Names are `schema.table`, and queries must write the schema too.
+
+SQL Server:
 
 The login script denies `SELECT` on each denied table and column, so those rules do not rest on Docent's query check alone. SQL Server skips a `DENY` on a table when a view, synonym, inline function or computed column of the same owner reads it, so the script finds those and denies them as well. It lists everything it denied when it runs.
 
@@ -137,7 +178,7 @@ The login script denies `SELECT` on each denied table and column, so those rules
 
 A computed column takes its rule from what it reads. A column that is only a copy of a masked or free-text column is treated like that column. Anything else computed from a denied, masked or free-text column is denied, including through views. `docent check` lists the columns this applies to.
 
-The cost limit uses the server's estimate, which can be far from the real cost, especially for queries that shred XML. If a good query is refused, raise the limit; the time limit still applies.
+The cost limit uses the database's estimate, which can be far from the real cost, especially for queries that shred XML. If a good query is refused, raise the limit; the time limit still applies.
 
 ## Data dictionary
 
@@ -190,7 +231,9 @@ It needs no database connection, starts no server, and the page loads nothing fr
 
 ## Limits
 
-- The database schema is read once at startup. Restart Docent after changing tables, views or synonyms.
+- The database schema is read once at startup. A query that reads a table, view, function or synonym changed since then returns nothing until you restart Docent. The check covers columns, definitions and index keys. It cannot see a change in what a column means: data loaded into the wrong column, or another table with the same columns renamed into place before a restart. Partitions or child tables added later are not checked either.
+- Rows can come back in the order of an index. PostgreSQL index scans are turned off when the policy protects a column, which can make queries slower. SQL Server has no such switch, so a query on a table with an index keyed on a protected column is refused; `docent check` lists them. The order of an indexed view is not checked.
+- `UNION ALL` takes a masked or free-text column only with the same type of column, or with quoted text for a text column. On SQL Server such a union, like grouping by a masked column, comes back reordered among ties, cannot use `TOP`, `OFFSET` or `OVER`, cannot join the grouped rows with `STRING_AGG` or `FOR XML` (a correlated subquery still can), and returns nothing when the result is over the limits. PostgreSQL applies the same limits to grouping by a masked column, including `string_agg`, `array_agg` and `json_agg`.
 - Masking covers the columns you list and the patterns the packs recognise. Other personal data goes through as it is.
 - Computed columns are covered; copies the database keeps by other means are not. If a trigger, a job, replication or your application writes a sensitive value into a second column or table (audit and history tables are the usual cases), deny or mask that one as well.
 - Grouping by a masked column (`allow_group_by_masked`) reveals how often each value occurs. With few possible values, or other columns in the same result, that can identify them. Deny such a column instead.
@@ -204,7 +247,7 @@ It needs no database connection, starts no server, and the page loads nothing fr
 dotnet test Docent.slnx
 ```
 
-Tests that need SQL Server are skipped unless `DOCENT_TEST_SA` holds an administrator connection string for a throwaway server. CI runs the suite against SQL Server 2017, 2019, 2022 and 2025.
+Tests that need a database are skipped unless `DOCENT_TEST_SA` (SQL Server) or `DOCENT_TEST_PG` (PostgreSQL) holds an administrator connection string for a throwaway server. CI runs the suite against SQL Server 2017, 2019, 2022 and 2025, and PostgreSQL 15 and 19. `tests/Docent.EndToEnd.Tests` runs the built server against each: `init`, the login script, `check`, `serve`, queries and attacks.
 
 ## License
 

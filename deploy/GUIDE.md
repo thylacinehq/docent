@@ -1,7 +1,7 @@
 # Hosting Docent on a Linux server, reached over SSH
 
 ```
-AI app on a person's computer --ssh--> Linux server: Docent --read-only login--> SQL Server
+AI app on a person's computer --ssh--> Linux server: Docent --read-only login--> database
 ```
 
 The person's AI app runs `ssh` as its MCP command. SSH starts Docent on the server and nothing else.
@@ -23,7 +23,7 @@ and web server alone. It still runs as root and adds accounts, so ask whoever ow
 |---|---|
 | Distributions | Debian and Ubuntu (`apt`), RHEL 9 and Fedora (`dnf`). Tested on Ubuntu 24.04 and Fedora 45 containers only |
 | Not covered | RHEL 8 and older (no `sshd_config.d`; the installer stops), SUSE, Alpine, Arch, ARM |
-| Needs | An SSH server that already works, an x86-64 machine, network access from it to SQL Server |
+| Needs | An SSH server that already works, an x86-64 machine, network access from it to SQL Server, PostgreSQL or MySQL |
 
 ## What needs sudo
 
@@ -76,36 +76,45 @@ A level is one set of rules: which data, which columns are hidden or masked. **G
 own SQL login and its own config.** Do not share one login between levels.
 
 ```sh
-sudo docent-admin add-level sales --database ERP --schemas dbo
+sudo docent-admin add-level sales --database ERP --schemas dbo                      # SQL Server
+sudo docent-admin add-level sales --engine postgres --database erp --schemas public   # PostgreSQL
+sudo docent-admin add-level sales --engine mysql --database erp                      # MySQL
 ```
+
+A level is one database on one engine. The engine is fixed when the level is made (`engine:` in its
+`docent.yaml`); to change it, make a new level.
 
 This creates `/etc/docent/levels/sales/`:
 
-- `docent-login.sql`: replace `CHANGE_ME` with a strong password and have a SQL admin run it. Grant only
-  what this level needs. Then remove the password from the file again.
+- `docent-login.sql`: replace `CHANGE_ME` with a strong password and have a database admin run it. For
+  PostgreSQL run it with `psql -v ON_ERROR_STOP=1`, connected to that database; for MySQL with the
+  `mysql` client, and write the password in single quotes. Grant only what this level needs. Then remove
+  the password from the file again.
 - `docent.yaml`: what is denied and masked. Edit with `sudoedit`. Leave `audit_file` and
   `connection_env` as they are, and keep the file names.
 - `docent-dictionary.yaml`: descriptions for the AI.
 
-If your Docent version also writes `DENY` statements for `deny_tables` and `deny_columns` (the main
-README says so), fill those in first, then rewrite the login script and run it:
+The login script also enforces `deny_tables` and `deny_columns` in the database, so fill those in first,
+then rewrite the login script and run it:
 
 ```sh
 sudo rm /etc/docent/levels/sales/docent-login.sql
-sudo docent-admin add-level sales --database ERP --schemas dbo    # same values as before
+sudo docent-admin add-level sales --database ERP --schemas dbo    # same values as before, --engine too
 ```
 
 Then enter the connection string. It is not shown and does not land in your shell history:
 
 ```sh
 sudo docent-admin set-connection sales
-# Server=db.example.local;Database=ERP;User ID=docent_sales;Password=...;Encrypt=True
+# SQL Server: Server=db.example.local;Database=ERP;User ID=docent_sales;Password=...;Encrypt=True
+# PostgreSQL: Host=db.example.local;Database=erp;Username=docent_sales;Password=...;SSL Mode=VerifyFull
+# MySQL:      Server=db.example.local;Database=erp;User ID=docent_sales;Password=...;SslMode=VerifyFull
 ```
 
-If SQL Server has a self-signed certificate, install it on this server. `TrustServerCertificate=True`
-also connects, but then nothing checks you are talking to the right server.
+If the database server has a self-signed certificate, install it on this server. SQL Server's
+`TrustServerCertificate=True` also connects, but then nothing checks you are talking to the right server.
 
-On the SQL Server side, allow this login only from the Docent server if your network lets you.
+On the database side, allow this login only from the Docent server if your network lets you.
 
 ## 4. Add a person
 
@@ -165,8 +174,8 @@ The logs are never rotated or trimmed; watch the disk, and copy them somewhere e
 - 1 GB memory, half of one CPU, 256 tasks (`/etc/docent/limits.conf`; run `add-user` again after editing).
 - The .NET heap is capped at 512 MB per session, at low CPU priority.
 
-These are per person: ten people can use ten times as much. SQL Server load is limited by the level's
-`query_cost_limit`, `timeout_ms` and `max_rows`, not by these.
+These are per person: ten people can use ten times as much. Database load is limited by the level's
+`query_cost_limit` (not on MySQL, which has none), `timeout_ms` and `max_rows`, not by these.
 
 ## Update, remove, roll back
 
@@ -178,7 +187,7 @@ sudo /usr/local/lib/docent/uninstall.sh        # keeps config and audit logs
 sudo /usr/local/lib/docent/uninstall.sh --purge
 ```
 
-Uninstall leaves installed packages alone. `--purge` does not drop the SQL logins.
+Uninstall leaves installed packages alone. `--purge` does not drop the database logins.
 
 **If SSH misbehaves after installing**, undo only the SSH part from your second session:
 
@@ -193,6 +202,6 @@ your server fetches SSH keys from elsewhere (`AuthorizedKeysCommand`), remove th
 ## What this does not protect against
 
 - Anyone with root or sudo on the server.
-- A person who has the SQL password or another SQL login from elsewhere.
+- A person who has the database password or another database login from elsewhere.
 - Query results reaching the AI provider. That is how the tool works.
 - A fault in `sshd`, `sudo` or Docent itself.

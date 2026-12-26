@@ -8,6 +8,9 @@ internal sealed class FakeCatalog : ICatalog
     public IReadOnlyList<CatalogObject> All => _objects.Values.ToList();
     public CatalogObject? Find(TableName name) => _objects.GetValueOrDefault(name);
 
+    public void Set(string name, Func<CatalogObject, CatalogObject> change) =>
+        _objects[Parse(name)] = change(_objects[Parse(name)]);
+
     public void Table(string name, string columns) => Add(name, ObjectKind.Table, columns, name);
 
     public void View(string name, string columns, string? definition, params string[] bases)
@@ -18,7 +21,10 @@ internal sealed class FakeCatalog : ICatalog
 
     public void Add(string name, ObjectKind kind, string columns, params string[] bases) =>
         _objects[Parse(name)] = new CatalogObject(
-            Parse(name), kind, columns.Split(','), bases.Select(Parse).ToList());
+            Parse(name), kind, columns.Split(','), bases.Select(Parse).ToList())
+        {
+            Families = [.. columns.Split(',').Select(_ => "text")],
+        };
 
     public static TableName Parse(string name)
     {

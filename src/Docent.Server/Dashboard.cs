@@ -17,7 +17,8 @@ internal sealed record DashboardData(
     long Refused,
     long Lookups,
     long Unreadable,
-    Policy Policy);
+    Policy Policy,
+    Engine Engine = Engine.SqlServer);
 
 /// <summary>`docent dashboard`: an HTML page written from the audit log and the policy. No database, no server.</summary>
 internal static class Dashboard
@@ -148,7 +149,7 @@ internal static class Dashboard
         var good = audit is null ? 0 : audit.Ok ? long.MaxValue : audit.Entries;
         return new DashboardData(audit,
             [.. newest.Reverse().Select(r => new DashboardRow(r.Line, r.Entry, r.Line <= good))],
-            lines, queries, failed, refused, lookups, unreadable, config.Policy);
+            lines, queries, failed, refused, lookups, unreadable, config.Policy, config.Engine);
     }
 
     /// <summary>

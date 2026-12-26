@@ -18,6 +18,9 @@ internal sealed class FakeCatalog(params CatalogObject[] objects) : ICatalog
 {
     public IReadOnlyList<CatalogObject> All => objects;
     public CatalogObject? Find(TableName name) => objects.FirstOrDefault(o => o.Name == name);
+    public Func<IReadOnlyList<TableName>, bool> Current { get; set; } = _ => true;
+    public Task<bool> IsCurrentAsync(IReadOnlyList<TableName> tables, CancellationToken ct) =>
+        Task.FromResult(Current(tables));
 
     public static TableName T(string name) => new("dbo", name);
     public static CatalogObject Table(string name, params string[] columns) =>
@@ -77,6 +80,7 @@ internal sealed class MemoryAudit : IAuditLog
 /// <summary>A real MCP client and server joined by in-memory pipes.</summary>
 internal sealed class Harness : IAsyncDisposable
 {
+    public FakeCatalog Catalog { get; } = FakeCatalog.Sample();
     public FakeGate Gate { get; } = new();
     public FakeRunner Runner { get; } = new();
     public MemoryAudit Audit { get; } = new();
@@ -88,7 +92,7 @@ internal sealed class Harness : IAsyncDisposable
     public static async Task<Harness> StartAsync(Policy? policy = null, DataDictionary? dictionary = null)
     {
         var h = new Harness();
-        var session = new Session(policy ?? new Policy(), FakeCatalog.Sample(), h.Gate, h.Runner, new FakeMasker(),
+        var session = new Session(policy ?? new Policy(), h.Catalog, h.Gate, h.Runner, new FakeMasker(),
             h.Audit, dictionary ?? DataDictionary.Empty, h.Log);
         Pipe toServer = new(), toClient = new();
         h._server = McpHost.RunAsync(session,
