@@ -150,4 +150,75 @@ public class CliTests : IDisposable
         Assert.Equal(ProofReport.PolicyHash(a), ProofReport.PolicyHash(b));
         Assert.NotEqual(ProofReport.PolicyHash(a), ProofReport.PolicyHash(a with { AllowGroupByMasked = true }));
     }
+
+    [Fact]
+    public void Policy_hash_covers_the_index_order_switch() => Assert.NotEqual(
+        ProofReport.PolicyHash(new Policy()), ProofReport.PolicyHash(new Policy { AllowIndexOrderLeak = true }));
+
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("allow_index_order_leak: true", true)]
+    public async Task Report_shows_whether_row_order_protection_is_weakened(string yaml, bool weakened)
+    {
+        await RunAsync(Fakes(), "", "report", "--config", Config(yaml));
+        var text = _out.ToString();
+        Assert.Equal(weakened, text.Contains("**WEAKENED PROTECTION: `allow_index_order_leak: true`.**"));
+        Assert.Equal(!weakened, text.Contains("Row-order protection: on."));
+    }
+
+    [Theory]
+    [InlineData("mask_columns: [dbo.Customer.Phone]", false)]
+    [InlineData("mask_columns: [dbo.Customer.Phone]\nallow_index_order_leak: true", true)]
+    public async Task Check_names_tables_sorted_by_a_protected_column(string yaml, bool weakened)
+    {
+        var customer = FakeCatalog.Table("Customer", "Id", "Phone") with
+        {
+            IndexKeys = [new(FakeCatalog.T("Customer"), "Phone")],
+        };
+        var components = Fakes() with
+        {
+            LoadCatalog = (_, _) => Task.FromResult(new LoadedCatalog(new FakeCatalog(customer), [])),
+        };
+        Assert.Equal(Cli.Ok, await RunAsync(components, "", "check", "--config", Config(yaml)));
+        var text = _out.ToString();
+        Assert.Contains("  - dbo.Customer: dbo.Customer.Phone", text);
+        Assert.Equal(weakened, text.Contains("WEAKENED PROTECTION"));
+        Assert.Equal(!weakened, text.Contains("Queries are refused on these"));
+    }
+
+    [Fact]
+    public async Task Report_describes_local_and_ssh_use_and_prompt_injection()
+    {
+        await RunAsync(Fakes(), "", "report", "--config", Config());
+        var text = _out.ToString();
+        Assert.DoesNotContain("on this machine", text);
+        Assert.Contains("runs `ssh` and Docent starts on a server", text);
+        Assert.Contains("**Prompt injection:**", text);
+        Assert.Contains("It cannot enforce that.", text);
+    }
+
+    [Fact]
+    public void Third_party_notices_list_every_package_the_server_ships()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "Docent.slnx"))) root = root.Parent!;
+        var notices = File.ReadAllText(Path.Combine(root.FullName, "deploy", "THIRD-PARTY-NOTICES.txt"));
+        using var assets = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(root.FullName, "src", "Docent.Server", "obj", "project.assets.json")));
+        var packages = assets.RootElement.GetProperty("libraries").EnumerateObject()
+            .Where(l => l.Value.GetProperty("type").GetString() == "package")
+            .Select(l => l.Name.Replace('/', ' '))
+            // Build tools the SDK can add; nothing of theirs is in the program.
+            .Where(n => !n.StartsWith("Microsoft.NET.ILLink", StringComparison.Ordinal))
+            .ToList();
+        Assert.NotEmpty(packages);
+        Assert.All(packages, p => Assert.Contains($"\n{p}: ", notices.Replace("\r\n", "\n")));
+    }
+
+    [Fact]
+    public void Default_policy_hash_is_the_one_0_3_1_reports_show()
+    {
+        Assert.Equal("93958aaec70884350e304b43557bbf2e5abc68b7300e95ce579787a2f016064e",
+            ProofReport.PolicyHash(new Policy()));
+    }
 }

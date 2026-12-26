@@ -217,12 +217,26 @@ public static class Cli
             foreach (var line in inherited) io.Output.WriteLine("  - " + line);
         }
         var covered = config.Policy.CoveringComputed(loaded.Catalog);
-        var ordered = loaded.Catalog.All.Where(o => covered.OrderShowsProtected(o)).ToList();
+        // Asked with the protection on, so the tables are still named when the config has turned it off.
+        var protectedOrder = covered with { AllowIndexOrderLeak = false };
+        var ordered = loaded.Catalog.All.Where(o => protectedOrder.OrderShowsProtected(o)).ToList();
+        var allowed = config.Policy.AllowIndexOrderLeak;
+        if (allowed)
+        {
+            io.Output.WriteLine("WEAKENED PROTECTION: allow_index_order_leak is true, so row order can show how hidden values rank.");
+            if (config.Engine == Engine.Postgres)
+                io.Output.WriteLine("Index scans are not turned off, so any index on a protected column can order rows.");
+        }
         if (ordered.Count > 0)
         {
-            io.Output.WriteLine("Queries are refused on these, because an index (or cluster or partition key) is sorted by a");
-            io.Output.WriteLine("protected column. Drop the index, or accept that row order shows how values rank");
-            io.Output.WriteLine("(allow_index_order_leak: true):");
+            if (allowed)
+                io.Output.WriteLine("Queries run on these although an index (or cluster or partition key) is sorted by a protected column:");
+            else
+            {
+                io.Output.WriteLine("Queries are refused on these, because an index (or cluster or partition key) is sorted by a");
+                io.Output.WriteLine("protected column. Drop the index, or accept that row order shows how values rank");
+                io.Output.WriteLine("(allow_index_order_leak: true):");
+            }
             foreach (var o in ordered)
                 io.Output.WriteLine($"  - {o.Name}: {string.Join(", ", o.IndexKeys.Distinct().Select(k => $"{k.Table}.{k.Column}"))}");
         }

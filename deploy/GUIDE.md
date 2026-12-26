@@ -35,7 +35,7 @@ secret here; this setup does not protect against them.
 
 | What | Where |
 |---|---|
-| Program and scripts | `/usr/local/lib/docent`, `/usr/local/libexec/docent`, `/usr/local/sbin/docent-admin` |
+| Program, scripts and third-party licence notices | `/usr/local/lib/docent`, `/usr/local/libexec/docent`, `/usr/local/sbin/docent-admin` |
 | Config and keys | `/etc/docent` |
 | Audit logs | `/var/lib/docent` |
 | SSH rules for Docent people only | `/etc/ssh/sshd_config.d/00-docent.conf`, then `sshd` is **reloaded** |

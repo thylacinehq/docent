@@ -10,6 +10,11 @@
     <ProjectReference Include="..\Docent.SqlServer\Docent.SqlServer.csproj" />
   </ItemGroup>
 
+  <!-- Publishing puts the licence notices beside the program, so a copy of one can travel with the other. -->
+  <ItemGroup>
+    <None Include="..\..\deploy\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Docent.Server.Tests" />
   </ItemGroup>
@@ -26,7 +31,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>docent</AssemblyName>
     <RootNamespace>Docent.Server</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
   </PropertyGroup>
 
   <!-- `dotnet publish -r win-x64|linux-x64` gives one self-contained file. -->

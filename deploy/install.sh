@@ -124,6 +124,7 @@ fi
 install -o root -g root -m 0755 "$here/libexec/entry" "$here/libexec/run" /usr/local/libexec/docent/
 install -o root -g root -m 0755 "$here/docent-admin" /usr/local/sbin/docent-admin
 install -o root -g root -m 0755 "$here/uninstall.sh" /usr/local/lib/docent/uninstall.sh
+install -o root -g root -m 0644 "$here/THIRD-PARTY-NOTICES.txt" /usr/local/lib/docent/THIRD-PARTY-NOTICES.txt
 # Per-person resource limits. Yours to edit; an update keeps your copy.
 [ -f /etc/docent/limits.conf ] || install -m 0644 "$here/limits.conf" /etc/docent/limits.conf
 

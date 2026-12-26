@@ -2,6 +2,15 @@
 
 Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change the config or the commands.
 
+## 0.3.2 (unreleased)
+
+Existing configs and audit logs need no change.
+
+- The report now shows `allow_index_order_leak: true` as a weakened protection, and its policy hash includes it. A policy without it hashes as before; one with it gets a new hash. `docent check` names the affected tables when the key is on, instead of saying nothing.
+- The report no longer says Docent is started on the machine it runs on: it covers both a local start and SSH.
+- The report and README say what prompt injection from database text can do, and that Docent cannot enforce its untrusted-data marking.
+- Third-party licence notices are in `deploy/THIRD-PARTY-NOTICES.txt`. Publishing copies the file beside the program, and `install.sh` installs it.
+
 ## 0.3.1 (unreleased)
 
 Fixes from a stress test. Existing configs and audit logs need no change.
