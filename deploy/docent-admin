@@ -21,6 +21,9 @@ END
 die() { echo "docent-admin: $*" >&2; exit 1; }
 # Becomes part of account names (docent-u-<name>, limit 32) and file paths.
 valid() {
+  # grep matches line by line, so a name with a newline has to be refused first.
+  case "$1" in *'
+'*) die "a name cannot contain a line break" ;; esac
   printf '%s' "$1" | grep -Eqx '[a-z][a-z0-9_-]{0,22}' || die "'$1': use up to 23 of a-z 0-9 _ -, starting with a letter"
 }
 level_dir() { valid "$1"; [ -d "/etc/docent/levels/$1" ] || die "no access level '$1'"; }

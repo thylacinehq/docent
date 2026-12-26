@@ -8,7 +8,7 @@ AI assistant  <-- MCP -->  Docent  <-- read-only login -->  SQL Server
 
 The assistant never gets the connection string. It sends SQL to Docent, which checks it, runs it, masks the result and records it.
 
-**Version 0.1.2, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
+**Version 0.1.3, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
 
 Docent reduces risk; it does not remove it. Rows you query still go to your AI provider.
 

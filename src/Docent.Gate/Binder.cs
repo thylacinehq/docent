@@ -427,6 +427,9 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
         public override void ExplicitVisit(ExistsPredicate node) =>
             binder.Query(node.Subquery.QueryExpression, scope, exists: true);
 
+        private static readonly HashSet<string> JoinPaths =
+            new(StringComparer.Ordinal) { ".", "text()[1]", "./text()[1]", "(./text())[1]" };
+
         public override void ExplicitVisit(ParameterlessCall node)
         {
             if (node.ParameterlessCallType != ParameterlessCallType.CurrentTimestamp && !binder.InView)
@@ -450,7 +453,9 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
                 // Only the string-joining idiom: (SELECT ... FOR XML PATH(''), TYPE).value('.', '...')
                 if (name != "value"
                     || node.CallTarget is not ExpressionCallTarget { Expression: ScalarSubquery { QueryExpression.ForClause: XmlForClause } target }
-                    || !node.Parameters.All(p => p is StringLiteral))
+                    // The path is XQuery, where sql:column() reads columns this gate cannot see.
+                    || node.Parameters is not [StringLiteral path, StringLiteral]
+                    || !JoinPaths.Contains(path.Value))
                     throw new Rejected($"function or method '{name}' is not allowed");
                 target.Accept(this);
                 return;

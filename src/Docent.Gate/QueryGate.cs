@@ -101,6 +101,9 @@ public sealed class QueryGate : IQueryGate
             if (token.Text is not { } text
                 || token.TokenType is TSqlTokenType.AsciiStringLiteral or TSqlTokenType.UnicodeStringLiteral)
                 continue;
+            // The parser treats GO as a batch separator; the server would run it as a procedure call.
+            if (text.Equals("GO", StringComparison.OrdinalIgnoreCase))
+                throw new Rejected("GO is not allowed");
             for (var i = 0; i < text.Length; i++)
             {
                 var c = text[i];

@@ -22,7 +22,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>docent</AssemblyName>
     <RootNamespace>Docent.Server</RootNamespace>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
   </PropertyGroup>
 
   <!-- `dotnet publish -r win-x64|linux-x64` gives one self-contained file. -->

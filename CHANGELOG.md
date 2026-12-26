@@ -2,6 +2,12 @@
 
 Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change the config or the commands.
 
+## 0.1.3 (2026-12-26)
+
+- Fixed a serious leak: an XQuery path in `.value()`, such as `sql:column(...)`, could read masked, free-text and denied columns in clear. Only the paths used to join strings are allowed now. All earlier versions are affected.
+- `GO` is refused, because SQL Server would run it as a procedure call.
+- The install kit's `docent-admin` refuses names that contain a line break.
+
 ## 0.1.2 (2026-12-26)
 
 - Fixed a leak: `SELECT DISTINCT` inside `EXISTS`, followed by `OFFSET`, showed whether rows shared a masked or free-text value. `DISTINCT` on such columns is now rejected there too.
