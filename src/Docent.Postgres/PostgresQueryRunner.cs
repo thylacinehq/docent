@@ -89,7 +89,15 @@ public sealed class PostgresQueryRunner(string connectionString) : IQueryRunner
             {
                 var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList();
                 var rows = new List<IReadOnlyList<object?>>();
-                var charsLeft = (long)policy.MaxChars;
+                long charsLeft;
+                try { charsLeft = ResultBudget.AfterColumns(policy, columns); }
+                catch (QueryFailedException)
+                {
+                    // Closing the reader would otherwise pull every row across the network.
+                    truncated = true;
+                    command.Cancel();
+                    throw;
+                }
                 var budget = new MaskedBudget(policy);
 
                 while (await reader.ReadAsync(ct))
@@ -155,7 +163,12 @@ public sealed class PostgresQueryRunner(string connectionString) : IQueryRunner
         var left = charsLeft;
         for (var i = 0; i < row.Length; i++)
         {
-            if (reader.IsDBNull(i)) continue;
+            if (reader.IsDBNull(i))
+            {
+                left -= masked.Fixed(i) ? MaskedBudget.Cost : ResultBudget.Least;
+                if (left < 0) return null;
+                continue;
+            }
             var type = reader.GetDataTypeOID(i);
             var text = ReadText(reader, i, masked.Fixed(i) ? masked.RawLeft : left);
             if (text is null) return null;
@@ -164,7 +177,7 @@ public sealed class PostgresQueryRunner(string connectionString) : IQueryRunner
                 masked.RawLeft -= text.Length;
                 left -= MaskedBudget.Cost;
             }
-            else left -= text.Length;
+            else left -= ResultBudget.Charge(text.Length);
             if (left < 0) return null;
             row[i] = Value(type, text);
         }

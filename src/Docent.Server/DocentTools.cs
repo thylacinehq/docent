@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -40,6 +41,42 @@ public sealed class DocentTools(Session s)
         .Replace("<", "\\u003C").Replace(">", "\\u003E").Replace("&", "\\u0026");
 
     private readonly Visibility _view = new(s.Policy, s.Catalog);
+
+    /// <summary>What a rejected call leaves in the log: enough to see what was tried, however long it was.</summary>
+    public const int MaxRejectedText = 2_000;
+
+    private readonly SemaphoreSlim _queries = new(s.Policy.MaxConcurrentQueries);
+    private readonly CancellationTokenSource _stopping = new();
+    private int _active;
+
+    /// <summary>
+    /// Runs one tool call so that shutting down can cancel it and wait until it has been recorded.
+    /// </summary>
+    internal async ValueTask<CallToolResult> Track(
+        CancellationToken ct, Func<CancellationToken, ValueTask<CallToolResult>> call)
+    {
+        Interlocked.Increment(ref _active);
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping.Token);
+            return await call(linked.Token);
+        }
+        finally { Interlocked.Decrement(ref _active); }
+    }
+
+    /// <summary>Cancels the calls that are running and waits for them to be recorded, up to the given time.</summary>
+    internal async Task ShutdownAsync(TimeSpan limit)
+    {
+        await _stopping.CancelAsync();
+        var deadline = Environment.TickCount64 + (long)limit.TotalMilliseconds;
+        while (Volatile.Read(ref _active) > 0 && Environment.TickCount64 < deadline) await Task.Delay(10);
+        if (Volatile.Read(ref _active) > 0) s.Log.WriteLine($"docent: {_active} calls were still running at shutdown.");
+    }
+
+    /// <summary>The transport dropped a request line that was longer than it accepts.</summary>
+    internal async Task RecordOversizedRequest(int limit) =>
+        await Audit(null, $"-- a request line longer than {limit} bytes", false,
+            "The request was too long and was not read.", [], 0, 0);
 
     /// <summary>Enough to show the house style without flooding the reply.</summary>
     private const int ExamplesPerTable = 5;
@@ -249,10 +286,11 @@ public sealed class DocentTools(Session s)
         CancellationToken ct)
     {
         if (sql.Length > MaxSqlLength)
-            return await Reject(server, Clip(sql, MaxSqlLength), $"The SQL is longer than {MaxSqlLength} characters.", []);
+            return await Reject(server, sql, $"The SQL is longer than {MaxSqlLength} characters.", []);
 
         IReadOnlyList<string> tables = [];
-        var allowed = false;
+        string? call = null;
+        var running = false;
         string failure;
         try
         {
@@ -260,7 +298,14 @@ public sealed class DocentTools(Session s)
             tables = [.. decision.Tables.Select(t => t.ToString())];
             if (!decision.Allowed)
                 return await Reject(server, sql, decision.Reason ?? "Rejected.", tables);
-            allowed = true;
+            if (!(running = _queries.Wait(0)))
+                return await Reject(server, sql, $"Docent is busy: {s.Policy.MaxConcurrentQueries} queries are already "
+                    + "running. The query was not run. Try again when one of them has finished.", tables);
+
+            // The intent is on disk before the database sees the query. No record, no query.
+            var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
+            if (!await Audit(server, sql, true, null, tables, 0, 0, "intent", id)) return NotRecorded();
+            call = id;
 
             // Before, so a query over changed columns is not run at all: its errors could tell values apart.
             // After, so a change made while it ran is caught.
@@ -280,7 +325,8 @@ public sealed class DocentTools(Session s)
             var rows = result.Rows.Select(r => r.Select(Cell).ToArray()).ToList();
             return await Reply(server, sql, tables, rows.Count,
                 new { columns = result.Columns, rows },
-                decision.Masked.Select(m => m.Source.Table + "." + m.Source.Column), result.Truncated, result.DurationMs);
+                decision.Masked.Select(m => m.Source.Table + "." + m.Source.Column), result.Truncated, result.DurationMs,
+                call, ct);
         }
         catch (QueryFailedException ex) { failure = ex.Message; }
         catch (OperationCanceledException) { failure = "The query was cancelled."; }
@@ -290,7 +336,11 @@ public sealed class DocentTools(Session s)
             s.Log.WriteLine($"docent: query failed with {ex.GetType().Name}");
             failure = "The query could not be completed.";
         }
-        return await Fail(server, sql, allowed, failure, tables);
+        finally
+        {
+            if (running) _queries.Release();
+        }
+        return await Fail(server, sql, call is not null, failure, tables, call);
     }
 
     private const string SchemaChanged =
@@ -337,18 +387,22 @@ public sealed class DocentTools(Session s)
         Fail(server, sql, false, reason, tables);
 
     private async Task<CallToolResult> Fail(
-        McpServer server, string sql, bool allowed, string reason, IReadOnlyList<string> tables)
+        McpServer server, string sql, bool allowed, string reason, IReadOnlyList<string> tables, string? call = null)
     {
-        if (!await Audit(server, sql, allowed, reason, tables, 0, 0)) return NotRecorded();
+        if (!await Audit(server, sql, allowed, reason, tables, 0, 0, call: call)) return NotRecorded();
         return Text((allowed ? "Query failed: " : "Rejected: ") + reason, isError: true);
     }
 
     private async Task<CallToolResult> Reply(
         McpServer server, string sql, IReadOnlyList<string> tables, int count, object data,
-        IEnumerable<string>? masked = null, bool truncated = false, long durationMs = 0)
+        IEnumerable<string>? masked = null, bool truncated = false, long durationMs = 0,
+        string? call = null, CancellationToken ct = default)
     {
         // Serialise before recording, so a value that cannot be written is not logged as delivered.
         var payload = ToJson(data);
+        if (payload.Length > s.Policy.MaxReplyChars)
+            return await Fail(server, sql, true, "The reply is too large to send. Select fewer columns or rows, or "
+                + "shorter values.", tables, call);
         var receipt = ToJson(new
         {
             sql,
@@ -359,7 +413,9 @@ public sealed class DocentTools(Session s)
             duration_ms = durationMs,
             time = DateTimeOffset.UtcNow.ToString("O"),
         });
-        if (!await Audit(server, sql, true, null, tables, count, durationMs)) return NotRecorded();
+        // A cancelled request gets no reply, so it must not be recorded as answered.
+        ct.ThrowIfCancellationRequested();
+        if (!await Audit(server, sql, true, null, tables, count, durationMs, call: call)) return NotRecorded();
 
         var tag = "untrusted-database-content-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
         return Text(
@@ -370,15 +426,27 @@ public sealed class DocentTools(Session s)
     }
 
     private async Task<bool> Audit(
-        McpServer server, string sql, bool allowed, string? reason, IReadOnlyList<string> tables, int rows, long ms)
+        McpServer? server, string sql, bool allowed, string? reason, IReadOnlyList<string> tables, int rows, long ms,
+        string? phase = null, string? call = null)
     {
-        var mcp = server.ClientInfo is { } c ? Clip($"{c.Name} {c.Version}", 100) : "unknown client";
+        var mcp = server?.ClientInfo is { } c ? Clip($"{c.Name} {c.Version}", 100) : "unknown client";
         var client = $"{Environment.UserName} via {mcp}";
+        // What was refused never ran, and anyone can send any amount of it.
+        if (!allowed)
+        {
+            sql = Bounded(sql);
+            reason = reason is null ? null : Bounded(reason);
+            tables = [.. tables.Take(100)];
+        }
         try
         {
             // Not the request's token: a cancelled call must still be recorded.
             await s.Audit.AppendAsync(
-                new AuditEntry(DateTimeOffset.UtcNow, client, sql, allowed, reason, tables, rows, ms),
+                new AuditEntry(DateTimeOffset.UtcNow, client, sql, allowed, reason, tables, rows, ms)
+                {
+                    Phase = phase,
+                    Call = call,
+                },
                 CancellationToken.None);
             return true;
         }
@@ -387,6 +455,15 @@ public sealed class DocentTools(Session s)
             s.Log.WriteLine($"docent: audit write failed: {(ex is AuditException ? ex.Message : ex.GetType().Name)}");
             return false;
         }
+    }
+
+    private static string Bounded(string text)
+    {
+        if (text.Length <= MaxRejectedText) return text;
+        // Not between the two halves of a surrogate pair.
+        var keep = char.IsHighSurrogate(text[MaxRejectedText - 1]) ? MaxRejectedText - 1 : MaxRejectedText;
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        return $"{text[..keep]} [cut: {text.Length} characters, sha256 {hash}]";
     }
 
     private static CallToolResult NotRecorded() =>

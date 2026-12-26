@@ -97,7 +97,8 @@ public sealed class LeakFixTests(ErpDatabase db) : IAsyncLifetime
     public async Task Where_the_result_is_cut_does_not_depend_on_how_long_masked_values_are(int length)
     {
         await db.Sa($"UPDATE dbo.LK SET Phone = REPLICATE('5', {length})");
-        var policy = Policy with { MaxChars = 100, FixedCostColumns = [0] };
+        // Three values at 32 each, and 5 for the column name.
+        var policy = Policy with { MaxChars = 105, FixedCostColumns = [0] };
 
         var result = await new SqlServerQueryRunner(db.ReaderConnection).RunAsync("SELECT Phone FROM dbo.LK", policy, default);
 

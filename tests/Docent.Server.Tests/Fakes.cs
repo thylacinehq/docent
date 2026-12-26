@@ -41,11 +41,15 @@ internal sealed class FakeGate : IQueryGate
 internal sealed class FakeRunner : IQueryRunner
 {
     public Func<QueryResult> Result { get; set; } = () => new(["Name"], [new object?[] { "Asha" }], false, 7);
-    public int Calls { get; private set; }
-    public Task<QueryResult> RunAsync(string sql, Policy policy, CancellationToken ct)
+    private int _calls;
+    public int Calls => _calls;
+    /// <summary>Runs first, and can keep a query running.</summary>
+    public Func<CancellationToken, Task> Before { get; set; } = _ => Task.CompletedTask;
+    public async Task<QueryResult> RunAsync(string sql, Policy policy, CancellationToken ct)
     {
-        Calls++;
-        return Task.FromResult(Result());
+        Interlocked.Increment(ref _calls);
+        await Before(ct);
+        return Result();
     }
 }
 
@@ -67,12 +71,15 @@ internal sealed class FakePreflight(bool safe) : IPreflight
 
 internal sealed class MemoryAudit : IAuditLog
 {
-    public List<AuditEntry> Entries { get; } = [];
+    /// <summary>Everything written, intent entries included.</summary>
+    public List<AuditEntry> All { get; } = [];
+    /// <summary>What happened to each call.</summary>
+    public List<AuditEntry> Entries { get { lock (All) return [.. All.Where(e => e.Phase != "intent")]; } }
     public bool Fail { get; set; }
     public Task AppendAsync(AuditEntry entry, CancellationToken ct)
     {
         if (Fail) throw new IOException("disk full");
-        Entries.Add(entry);
+        lock (All) All.Add(entry);
         return Task.CompletedTask;
     }
 }
@@ -88,6 +95,14 @@ internal sealed class Harness : IAsyncDisposable
     public McpClient Client { get; private set; } = null!;
     private readonly CancellationTokenSource _stop = new();
     private Task _server = Task.CompletedTask;
+
+    /// <summary>Tells the server to stop, as a signal does, and waits until it has.</summary>
+    public async Task StopServerAsync()
+    {
+        await _stop.CancelAsync();
+        try { await _server; }
+        catch (OperationCanceledException) { }
+    }
 
     public static async Task<Harness> StartAsync(Policy? policy = null, DataDictionary? dictionary = null)
     {

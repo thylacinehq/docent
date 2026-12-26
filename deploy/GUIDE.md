@@ -166,6 +166,7 @@ sudo docent-admin verify-audit alice
 ```
 
 Run that command, not `docent verify-audit` as root, which can leave a root-owned lock file behind.
+If it says the last line is incomplete, `sudo docent-admin repair-audit alice` removes that piece and records that it did.
 The logs are never rotated or trimmed; watch the disk, and copy them somewhere else now and then.
 
 ## Limits per person

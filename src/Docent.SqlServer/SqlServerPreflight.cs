@@ -115,10 +115,14 @@ public sealed class SqlServerPreflight(string connectionString, Policy? policy =
             """),
         // Objects marked as shipped are included: SSMS's diagram procedures are, and public can run them.
         ("object permissions", ObjectPermissions("1 = 1")),
+        // Only objects with a permission on a single column can differ from the object as a whole, which the check
+        // above covers, and asking about every column of a large schema takes seconds. Both grants and denies
+        // count: a DENY on one column makes the whole object answer no while the other columns still say yes.
         ("column permissions", """
             SELECT N'has UPDATE on column ' + s.name COLLATE DATABASE_DEFAULT + N'.' + o.name COLLATE DATABASE_DEFAULT + N'.' + c.name COLLATE DATABASE_DEFAULT
-            FROM sys.columns c
-            JOIN sys.objects o ON o.object_id = c.object_id
+            FROM (SELECT DISTINCT major_id FROM sys.database_permissions WHERE class = 1 AND minor_id > 0) p
+            JOIN sys.objects o ON o.object_id = p.major_id
+            JOIN sys.columns c ON c.object_id = o.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE o.type IN ('U','V')
               AND HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE', c.name, 'COLUMN') = 1

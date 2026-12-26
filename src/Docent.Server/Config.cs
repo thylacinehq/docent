@@ -23,7 +23,7 @@ public static partial class ConfigLoader
     [
         "connection_env", "audit_file", "dictionary", "deny_tables", "deny_columns", "mask_columns", "text_columns",
         "allow_nolock", "allow_group_by_masked", "allow_index_order_leak",
-        "max_rows", "max_chars", "timeout_ms", "lock_timeout_ms", "query_cost_limit",
+        "max_rows", "max_chars", "max_columns", "max_concurrent_queries", "timeout_ms", "lock_timeout_ms", "query_cost_limit",
         "pii_packs", "engine",
     ];
 
@@ -91,6 +91,8 @@ public static partial class ConfigLoader
                 && Yaml.Bool(io, "allow_index_order_leak"),
             MaxRows = Int("max_rows", d.MaxRows, 1, 100_000),
             MaxChars = Int("max_chars", d.MaxChars, 1_000, 10_000_000),
+            MaxColumns = Int("max_columns", d.MaxColumns, 1, 4_096),
+            MaxConcurrentQueries = Int("max_concurrent_queries", d.MaxConcurrentQueries, 1, 64),
             TimeoutMs = Int("timeout_ms", d.TimeoutMs, 100, 600_000),
             LockTimeoutMs = Int("lock_timeout_ms", d.LockTimeoutMs, 0, 600_000),
             QueryCostLimit = cost,

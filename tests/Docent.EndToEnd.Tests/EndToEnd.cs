@@ -210,8 +210,40 @@ public static class Flow
 
         var audit = await DocentAsync(null, "", "verify-audit", Path.Combine(dir, "docent-audit.jsonl"));
         Assert.True(audit.Exit == 0, audit.Out);
+        if (!OperatingSystem.IsWindows()) await StopsOnASignalAsync(db, config, dir);
+
         var report = await DocentAsync(db.ReaderConnection, "", "report", "--config", config);
         Assert.True(report.Exit == 0, report.Out + report.Err);
         Assert.DoesNotContain(db.Password, report.Out);
+    }
+
+    // As when a service manager stops it: the client still holds stdin open.
+    private static async Task StopsOnASignalAsync(Database db, string config, string dir)
+    {
+        var start = new ProcessStartInfo(Command) { RedirectStandardInput = true, RedirectStandardOutput = true };
+        foreach (var a in Arguments(["serve", "--config", config])) start.ArgumentList.Add(a);
+        start.Environment["DOCENT_CONNECTION"] = db.ReaderConnection;
+        using var process = Process.Start(start)!;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try
+        {
+            await process.StandardInput.WriteAsync(
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"signal-test","version":"1"}}}""" + "\n"
+                + """{"jsonrpc":"2.0","method":"notifications/initialized"}""" + "\n"
+                + """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tables","arguments":{}}}""" + "\n");
+            await process.StandardInput.FlushAsync(limit.Token);
+            while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line && !line.Contains("\"id\":2")) { }
+
+            using (var kill = Process.Start("kill", ["-TERM", process.Id.ToString()])) await kill.WaitForExitAsync(limit.Token);
+            using var soon = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await process.WaitForExitAsync(soon.Token);
+            Assert.Equal(0, process.ExitCode);
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill();
+        }
+        var audit = await DocentAsync(null, "", "verify-audit", Path.Combine(dir, "docent-audit.jsonl"));
+        Assert.True(audit.Exit == 0, audit.Out);
     }
 }

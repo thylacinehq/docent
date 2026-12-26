@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Docent.Core;
 using Microsoft.Data.SqlClient;
@@ -33,6 +34,9 @@ public sealed partial class SqlServerCatalog : ICatalog
     public IReadOnlyList<ExcludedObject> Excluded { get; }
     public CatalogObject? Find(TableName name) => _objects.GetValueOrDefault(name);
 
+    private sealed record Column(
+        int Id, string Name, bool Hidden, bool ColumnSet, string Family, bool Computed, string? Definition);
+
     private sealed record DbObject(int Id, TableName Name, string Type, bool Selectable, bool HistoryOrExternal, DateTime Modified);
 
     private sealed record Dependency(int From, bool Remote, int? To, int Class, bool Ambiguous, string Target);
@@ -46,8 +50,11 @@ public sealed partial class SqlServerCatalog : ICatalog
         await using var connection = Connections.Create(connectionString);
         await connection.OpenAsync(ct);
 
-        // Read first: a change made while the rest is loading then shows as a change.
-        var shapes = await ShapesAsync(connection, null, ct);
+        // Read first: a change made while the rest is loading then shows as a change. It is also the only full
+        // read of the columns (on a large schema each one takes seconds), so what is built from them below is
+        // what the later checks compare against.
+        var every = new List<Column>();
+        var shapes = await ShapesAsync(connection, null, ct, every);
 
         var objects = (await connection.ReadAsync("""
             SELECT o.object_id, s.name, o.name, RTRIM(o.type),
@@ -67,30 +74,14 @@ public sealed partial class SqlServerCatalog : ICatalog
             r => new DbObject(r.GetInt32(0), new TableName(r.GetString(1), r.GetString(2)), r.GetString(3),
                 r.GetInt32(4) == 1, r.GetInt32(5) == 1, r.GetDateTime(6)), ct)).ToDictionary(o => o.Id);
 
-        var columns = (await connection.ReadAsync("""
-            SELECT c.object_id, c.name FROM sys.columns c
-            JOIN sys.objects o ON o.object_id = c.object_id
-            WHERE o.is_ms_shipped = 0 AND o.type IN ('U','V')
-              -- SELECT * leaves hidden columns out (temporal, ledger, graph), so listing one would move
-              -- every later column, and with it the positions the masker is told to mask.
-              AND c.is_hidden = 0
-            ORDER BY c.object_id, c.column_id
-            """, r => (Id: r.GetInt32(0), Name: r.GetString(1)), ct))
+        // SELECT * leaves hidden columns out (temporal, ledger, graph), so listing one would move
+        // every later column, and with it the positions the masker is told to mask.
+        var columns = every
             // Before SQL Server 2022, a view over a graph table lists the table's internal id columns
             // without marking them hidden, although SELECT * on the view leaves them out.
-            .Where(c => !GraphInternalColumn().IsMatch(c.Name))
+            .Where(c => !c.Hidden && !GraphInternalColumn().IsMatch(c.Name))
             .ToLookup(c => c.Id, c => c.Name);
-
-        // Text types convert among themselves without error. Any other type is a family only with itself, size included.
-        var families = (await connection.ReadAsync("""
-            SELECT c.object_id, c.name,
-                   CASE WHEN TYPE_NAME(c.system_type_id) IN (N'char', N'varchar', N'nchar', N'nvarchar', N'text', N'ntext')
-                             THEN N'text'
-                        WHEN TYPE_NAME(c.system_type_id) IN (N'binary', N'varbinary') THEN N'binary'
-                        ELSE CONCAT(c.user_type_id, N':', c.precision, N':', c.scale) END
-            FROM sys.columns c
-            """, r => (Id: r.GetInt32(0), Name: r.GetString(1), Family: r.GetString(2)), ct))
-            .ToDictionary(c => (c.Id, c.Name), c => c.Family);
+        var families = every.ToDictionary(c => (c.Id, c.Name), c => c.Family);
 
         var indexKeys = (await connection.ReadAsync("""
             SELECT DISTINCT i.object_id, c.name
@@ -104,19 +95,11 @@ public sealed partial class SqlServerCatalog : ICatalog
         // With a column set, SELECT * returns it in place of the sparse columns, and it holds their values.
         // Listing the table without them is not enough: a name the gate cannot see here could still bind
         // to one on the server.
-        var columnSetTables = (await connection.ReadAsync(
-            "SELECT DISTINCT object_id FROM sys.columns WHERE is_column_set = 1",
-            r => r.GetInt32(0), ct)).ToHashSet();
+        var columnSetTables = every.Where(c => c.ColumnSet).Select(c => c.Id).ToHashSet();
+        var allColumns = every.ToLookup(c => c.Id, c => c.Name);
 
-        var allColumns = (await connection.ReadAsync(
-            "SELECT object_id, name FROM sys.columns",
-            r => (Id: r.GetInt32(0), Name: r.GetString(1)), ct))
-            .ToLookup(c => c.Id, c => c.Name);
-
-        var computed = (await connection.ReadAsync(
-            "SELECT object_id, name, definition FROM sys.computed_columns",
-            r => (Id: r.GetInt32(0), Name: r.GetString(1), Text: r.IsDBNull(2) ? null : r.GetString(2)), ct))
-            .ToLookup(c => c.Id, c => Computed(c.Name, c.Text, allColumns[c.Id]));
+        var computed = every.Where(c => c.Computed)
+            .ToLookup(c => c.Id, c => Computed(c.Name, c.Definition, allColumns[c.Id]));
 
         // Compatibility views resolve without "sys." and leave no row in the dependency catalog.
         var compatibilityViews = (await connection.ReadAsync("""
@@ -353,14 +336,17 @@ public sealed partial class SqlServerCatalog : ICatalog
         return _snapshot.Matches(names, now);
     }
 
-    /// <summary>The columns and definition of the named objects, or of all of them.</summary>
+    /// <summary>
+    /// The columns and definition of the named objects, or of all of them. <paramref name="columnsRead"/> is
+    /// given every column of the tables and views, in column order.
+    /// </summary>
     private static async Task<Dictionary<TableName, string>> ShapesAsync(
-        SqlConnection connection, TableName[]? names, CancellationToken ct)
+        SqlConnection connection, TableName[]? names, CancellationToken ct, List<Column>? columnsRead = null)
     {
         var filter = names is null ? "" : " AND (" + string.Join(" OR ",
             names.Select((_, i) => $"s.name = @s{i} AND o.name = @n{i}")) + ")";
 
-        async Task<List<(TableName, object?[])>> Read(string select, string joins)
+        async Task<List<(int Object, TableName Name, object?[] Parts)>> Read(string select, string joins)
         {
             await using var command = new SqlCommand($"""
                 SELECT s.name, o.name, o.object_id, {select}
@@ -383,15 +369,30 @@ public sealed partial class SqlServerCatalog : ICatalog
                 rows.Add((reader.GetInt32(2), parts[0] as int? ?? 0, new(reader.GetString(0), reader.GetString(1)), parts));
             }
             // The object id only orders the rows: a table recreated as it was is not a change.
-            return [.. rows.OrderBy(r => r.Object).ThenBy(r => r.Column).Select(r => (r.Name, r.Parts))];
+            return [.. rows.OrderBy(r => r.Object).ThenBy(r => r.Column).Select(r => (r.Object, r.Name, r.Parts))];
         }
 
         var columns = await Read(
-            "c.column_id, c.name, c.system_type_id, c.user_type_id, c.is_hidden, c.is_column_set, k.definition",
+            "c.column_id, c.name, c.system_type_id, c.user_type_id, c.is_hidden, c.is_column_set, k.definition, "
+            + "c.precision, c.scale, c.is_computed, TYPE_NAME(c.system_type_id), RTRIM(o.type)",
             """
             LEFT JOIN sys.columns c ON c.object_id = o.object_id
             LEFT JOIN sys.computed_columns k ON k.object_id = c.object_id AND k.column_id = c.column_id
             """);
+        if (columnsRead is not null)
+            foreach (var (id, _, p) in columns)
+            {
+                if (p[1] is not string name || p[11] is not ("U" or "V")) continue;
+                // Text types convert among themselves without error. Any other type is a family only with itself,
+                // size included.
+                var family = p[10] as string switch
+                {
+                    "char" or "varchar" or "nchar" or "nvarchar" or "text" or "ntext" => "text",
+                    "binary" or "varbinary" => "binary",
+                    _ => string.Create(CultureInfo.InvariantCulture, $"{p[3]}:{p[7]}:{p[8]}"),
+                };
+                columnsRead.Add(new(id, name, p[4] is true, p[5] is true, family, p[9] is true, p[6] as string));
+            }
         var definitions = await Read(
             "CAST(0 AS int), RTRIM(o.type), m.definition, y.base_object_name",
             """
@@ -407,7 +408,7 @@ public sealed partial class SqlServerCatalog : ICatalog
                 WHERE x.object_id = c.object_id AND x.column_id = c.column_id AND i.is_disabled = 0
                   AND i.is_hypothetical = 0 AND (x.key_ordinal > 0 OR x.partition_ordinal > 0))
             """);
-        return SchemaSnapshot.Shapes(columns.Concat(definitions).Concat(keys));
+        return SchemaSnapshot.Shapes(columns.Concat(definitions).Concat(keys).Select(r => (r.Name, r.Parts)));
     }
 
     // A computed column cannot read a column without naming it, so every name in its expression counts,

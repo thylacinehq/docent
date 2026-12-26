@@ -93,7 +93,14 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
 
             var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList();
             var rows = new List<IReadOnlyList<object?>>();
-            var charsLeft = (long)policy.MaxChars;
+            long charsLeft;
+            try { charsLeft = ResultBudget.AfterColumns(policy, columns); }
+            catch (QueryFailedException)
+            {
+                // Closing the reader would otherwise pull every row across the network.
+                command.Cancel();
+                throw;
+            }
             var budget = new MaskedBudget(policy);
             var truncated = false;
 
@@ -175,7 +182,12 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
                 || type.EndsWith("geography", StringComparison.OrdinalIgnoreCase))
                 throw new QueryFailedException("A column has a type that cannot be returned. CAST it to text or leave it out.");
 
-            if (reader.IsDBNull(i)) continue;
+            if (reader.IsDBNull(i))
+            {
+                left -= masked.Fixed(i) ? MaskedBudget.Cost : ResultBudget.Least;
+                if (left < 0) return null;
+                continue;
+            }
 
             var fieldType = reader.GetFieldType(i);
             var most = masked.Fixed(i) ? masked.RawLeft : left;
@@ -209,7 +221,7 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
                 if (masked.RawLeft < 0) return null;
                 size = MaskedBudget.Cost;
             }
-            left -= size;
+            left -= ResultBudget.Charge(size);
             if (left < 0) return null;
         }
 

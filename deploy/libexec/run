@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs as a person's run account (docent-u-<name>). People reach it only through sudo with no
-# arguments, so they always get `serve`; `check` and `verify-audit` are for docent-admin.
+# arguments, so they always get `serve`; `check`, `verify-audit` and `repair-audit` are for docent-admin.
 set -eu
 PATH=/usr/bin:/bin
 export PATH
@@ -20,6 +20,9 @@ cd "$state"
 mode=${1:-serve}
 if [ "$mode" = verify-audit ]; then
   exec /usr/local/lib/docent/docent verify-audit "$log"
+fi
+if [ "$mode" = repair-audit ]; then
+  exec /usr/local/lib/docent/docent repair-audit "$log"
 fi
 
 # A different audit path would mix people into one log and lose who did what.

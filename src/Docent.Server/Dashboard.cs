@@ -127,14 +127,24 @@ internal static class Dashboard
     internal static async Task<DashboardData> ReadAsync(DocentConfig config, CancellationToken ct)
     {
         var newest = new Queue<(long Line, AuditEntry? Entry)>();
-        long lines = 0, queries = 0, failed = 0, refused = 0, lookups = 0, unreadable = 0;
+        long lines = 0, queries = 0, failed = 0, refused = 0, lookups = 0, unreadable = 0, paired = 0;
+        // Queries whose intent has been read and whose outcome has not: still running, or cut off.
+        var open = new Dictionary<string, (long Line, AuditEntry? Entry)>();
         AuditVerification? audit = null;
         if (File.Exists(config.AuditFile) || File.Exists(config.AuditFile + ".head"))
             audit = await AuditLog.ReadAsync(config.AuditFile, text =>
             {
                 var entry = Parse(text);
                 lines++;
+                if (entry is { Phase: "intent", Call: { } started })
+                {
+                    open[started] = (lines, entry);
+                    return;
+                }
+                // An intent and its outcome are one entry on the page.
+                if (entry?.Call is { } ended && open.Remove(ended)) paired++;
                 if (entry is null) unreadable++;
+                else if (entry.Phase == "repair") { }
                 else if (!entry.Allowed) refused++;
                 else if (IsLookup(entry.Sql)) lookups++;
                 else
@@ -146,10 +156,18 @@ internal static class Dashboard
                 if (newest.Count > MaxRows) newest.Dequeue();
             }, ct);
 
+        queries += open.Count;
+        failed += open.Count;
+        var unfinished = open.Values.Select(o => (o.Line, Entry: (AuditEntry?)(o.Entry! with
+        {
+            Reason = "No outcome is recorded: the query is still running, or Docent stopped during it.",
+        })));
+        var rows = newest.Concat(unfinished).OrderByDescending(r => r.Line).Take(MaxRows);
+
         var good = audit is null ? 0 : audit.Ok ? long.MaxValue : audit.Entries;
         return new DashboardData(audit,
-            [.. newest.Reverse().Select(r => new DashboardRow(r.Line, r.Entry, r.Line <= good))],
-            lines, queries, failed, refused, lookups, unreadable, config.Policy, config.Engine);
+            [.. rows.Select(r => new DashboardRow(r.Line, r.Entry, r.Line <= good))],
+            lines - paired, queries, failed, refused, lookups, unreadable, config.Policy, config.Engine);
     }
 
     /// <summary>
@@ -168,6 +186,7 @@ internal static class Dashboard
             using var doc = JsonDocument.Parse(line);
             var e = doc.RootElement;
             string Text(string name) => e.GetProperty(name).GetString() ?? "";
+            string? Optional(string name) => e.TryGetProperty(name, out var v) ? v.GetString() : null;
             return new AuditEntry(
                 e.GetProperty("time").GetDateTimeOffset(),
                 Text("client"),
@@ -176,7 +195,11 @@ internal static class Dashboard
                 e.GetProperty("reason").GetString(),
                 [.. e.GetProperty("tables").EnumerateArray().Select(t => t.GetString() ?? "")],
                 e.GetProperty("rows").GetInt32(),
-                e.GetProperty("duration_ms").GetInt64());
+                e.GetProperty("duration_ms").GetInt64())
+            {
+                Phase = Optional("phase"),
+                Call = Optional("call"),
+            };
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

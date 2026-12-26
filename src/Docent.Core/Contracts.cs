@@ -47,6 +47,12 @@ public sealed record Policy
     public IReadOnlyList<int> FixedCostColumns { get; init; } = [];
     public int MaxRows { get; init; } = 500;
     public int MaxChars { get; init; } = 100_000;
+    /// <summary>A result with more columns than this is refused.</summary>
+    public int MaxColumns { get; init; } = 500;
+    /// <summary>The longest result, as JSON, that is sent. Escaping and masked values are not counted by <see cref="MaxChars"/>.</summary>
+    public long MaxReplyChars => Math.Max(2L * MaxChars, 4_000_000);
+    /// <summary>Queries running at once in one server. One more is refused as busy.</summary>
+    public int MaxConcurrentQueries { get; init; } = 8;
     public int TimeoutMs { get; init; } = 15_000;
     public int LockTimeoutMs { get; init; } = 3_000;
     /// <summary>
@@ -232,7 +238,13 @@ public sealed record AuditEntry(
     string? Reason,
     IReadOnlyList<string> Tables,
     int Rows,
-    long DurationMs);
+    long DurationMs)
+{
+    /// <summary>Null for the outcome of a call. "intent" is written before a query runs; "repair" records a repair.</summary>
+    public string? Phase { get; init; }
+    /// <summary>The same on a query's intent and outcome entries.</summary>
+    public string? Call { get; init; }
+}
 
 public interface IAuditLog
 {

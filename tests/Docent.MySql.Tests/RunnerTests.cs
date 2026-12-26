@@ -48,6 +48,19 @@ public sealed class RunnerTests(ErpDatabase db)
     }
 
     [LiveFact]
+    public async Task Null_and_empty_values_and_names_count_and_columns_are_capped()
+    {
+        const string many = " FROM information_schema.COLUMNS a, information_schema.COLUMNS b";
+        var nulls = await Run("SELECT NULL AS a, '' AS b" + many, Default with { MaxRows = 100_000, MaxChars = 1000 });
+        Assert.Equal((124, true), (nulls.Rows.Count, nulls.Truncated)); // (1000 - 8) / 8
+
+        var wide = "SELECT " + string.Join(",", Enumerable.Repeat("NULL", 4000)) + many;
+        Assert.Contains("at most 500", await Fails(wide));
+        var names = "SELECT " + string.Join(",", Enumerable.Range(0, 400).Select(i => $"'' AS x{new string('x', 50)}{i}"));
+        Assert.Contains("column names", await Fails(names, Default with { MaxChars = 10_000 }));
+    }
+
+    [LiveFact]
     public async Task Stops_a_slow_query()
     {
         var clock = Stopwatch.StartNew();

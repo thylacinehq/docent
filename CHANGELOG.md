@@ -2,6 +2,19 @@
 
 Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change the config or the commands.
 
+## 0.3.1 (unreleased)
+
+Fixes from a stress test. Existing configs and audit logs need no change.
+
+- Memory: every value and column name, empty or NULL, now counts at least 4 against `max_chars`, so results made of them are cut off like any other. New key `max_columns` (default 500) refuses wider results, and a reply that is too large once written as JSON is not sent and is recorded as failed. A result can now be cut a few rows earlier than before.
+- A query is recorded twice: an intent entry before it runs and its outcome after. If the intent cannot be written, the query is not run. Both carry the same `call` value, and the activity page shows them as one.
+- One writer per server writes waiting entries together, and reading the log (`dashboard --watch`, `verify-audit`) no longer holds the write lock while it reads.
+- A write that fails (a full disk) is removed again, so it no longer stops every later call. For a line left incomplete by a killed process there is `docent repair-audit <log>` (`docent-admin repair-audit <name>` in the install kit). It removes only that piece, keeps its bytes beside the log and records the repair.
+- `serve` handles SIGTERM and SIGHUP: running queries are cancelled and recorded before it exits. The same happens when the client closes its input.
+- New key `max_concurrent_queries` (default 8). One more query is refused as busy instead of waiting.
+- A refused query is stored as its first 2,000 characters and the SHA-256 of the whole. A request line over 1 MiB is not read.
+- SQL Server: faster start on large schemas. Columns are read once, and the permission check asks about single columns only where one has a permission of its own.
+
 ## 0.3.0 (unreleased)
 
 - MySQL 8.0.19 and newer is supported: set `engine: mysql`, or run `docent init --engine mysql`. It is the newest and weaker than the SQL Server support; the README lists where. MariaDB is not supported and is refused. Existing configs need no change.

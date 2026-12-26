@@ -22,6 +22,7 @@ public static class Cli
         docent report --config <docent.yaml> [--out <file.md>]
         docent dashboard --config <docent.yaml> [--out <file.html>] [--watch]
         docent verify-audit <audit.jsonl>
+        docent repair-audit <audit.jsonl>
         """;
 
     /// <summary>In serve mode nothing goes to <c>Output</c>: stdout belongs to the protocol.</summary>
@@ -48,6 +49,10 @@ public static class Cli
                         Options(once, "--config", "--out"), once.Length < rest.Length, engines(Engine.SqlServer), io, ct);
                 case ["init", .. var rest]:
                     return Init(Options(rest, "--dir", "--database", "--login", "--schemas", "--engine"), engines, io);
+                case ["repair-audit", var file]:
+                    var repaired = await AuditLog.RepairAsync(file, $"{Environment.UserName} via docent repair-audit", ct);
+                    io.Output.WriteLine(repaired.Message);
+                    return repaired.Ok ? Ok : Error;
                 case ["verify-audit", var file]:
                     var result = await AuditLog.VerifyAsync(file, ct);
                     io.Output.WriteLine(result.Message);
@@ -177,7 +182,11 @@ public static class Cli
             audit, dictionary, log, config.Engine);
         log.WriteLine($"docent: serving {catalog.All.Count} objects, audit log {audit.FilePath}");
         io.Error.WriteLine("docent: serving");
-        await McpHost.RunAsync(session, new StdioServerTransport("docent"), ct);
+        var docent = new DocentTools(session);
+        var input = new RequestLines(Console.OpenStandardInput(), RequestLines.DefaultLimit,
+            () => docent.RecordOversizedRequest(RequestLines.DefaultLimit));
+        await McpHost.RunAsync(docent, session,
+            new StreamServerTransport(input, new BufferedStream(Console.OpenStandardOutput()), "docent"), ct);
         return Ok;
     }
 
@@ -344,6 +353,8 @@ internal static class Templates
 
         max_rows: 500
         max_chars: 100000
+        max_columns: 500             # a result with more columns is refused
+        max_concurrent_queries: 8    # one more query is refused as busy
         timeout_ms: 15000
         lock_timeout_ms: 3000
         {CostLine(engine)}

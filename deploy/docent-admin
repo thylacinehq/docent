@@ -16,6 +16,7 @@ docent-admin remove-user <name>                take access away; the audit log i
 docent-admin list
 docent-admin check <name>                      `docent check` exactly as that person's session runs it
 docent-admin verify-audit <name>
+docent-admin repair-audit <name>
 END
   exit 1
 }
@@ -244,5 +245,6 @@ case $command in
     ;;
   check) [ $# = 1 ] || usage; as_user "$1" check ;;
   verify-audit) [ $# = 1 ] || usage; as_user "$1" verify-audit ;;
+  repair-audit) [ $# = 1 ] || usage; as_user "$1" repair-audit ;;
   *) usage ;;
 esac

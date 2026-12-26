@@ -44,6 +44,8 @@ public static class ProofReport
             allow_group_by_masked = policy.AllowGroupByMasked,
             max_rows = policy.MaxRows,
             max_chars = policy.MaxChars,
+            max_columns = policy.MaxColumns,
+            max_concurrent_queries = policy.MaxConcurrentQueries,
             timeout_ms = policy.TimeoutMs,
             lock_timeout_ms = policy.LockTimeoutMs,
             query_cost_limit = policy.QueryCostLimit,

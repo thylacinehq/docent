@@ -32,6 +32,19 @@ public sealed class RunnerTests(Server db)
     }
 
     [LiveFact]
+    public async Task Null_and_empty_values_and_names_count_and_columns_are_capped()
+    {
+        var nulls = await Run("SELECT NULL::int AS a, '' AS b FROM generate_series(1, 100000)",
+            Default with { MaxRows = 100_000, MaxChars = 1000 });
+        Assert.Equal((124, true), (nulls.Rows.Count, nulls.Truncated)); // (1000 - 8) / 8
+
+        var wide = "SELECT " + string.Join(",", Enumerable.Repeat("NULL", 1600)) + " FROM generate_series(1, 100000)";
+        Assert.Contains("at most 500", await Refused(wide));
+        var names = "SELECT " + string.Join(",", Enumerable.Range(0, 400).Select(i => $"'' AS x{new string('x', 50)}{i}"));
+        Assert.Contains("column names", await Refused(names, Default with { MaxChars = 10_000 }));
+    }
+
+    [LiveFact]
     public async Task A_name_without_a_schema_is_not_found()
     {
         // The search_path is empty, so the server cannot pick a schema the gate did not see.

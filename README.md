@@ -165,7 +165,9 @@ Unknown keys and bad values stop Docent from starting. So does a denied or maske
 | `allow_index_order_leak` | `false` | Allows queries where an index is sorted by a denied, masked or free-text column, although row order can then show how the values rank |
 | `allow_group_by_masked` | `false` | Permits GROUP BY on a masked column. Reveals how often values occur |
 | `max_rows` | `500` | Row cap per query |
-| `max_chars` | `100000` | Text cap per query |
+| `max_chars` | `100000` | Text cap per query. Each value and column name counts at least 4 |
+| `max_columns` | `500` | A result with more columns is refused |
+| `max_concurrent_queries` | `8` | Queries running at once. One more is refused as busy |
 | `timeout_ms` | `15000` | Query time limit |
 | `lock_timeout_ms` | `3000` | Lock wait limit |
 | `query_cost_limit` | `1000`, PostgreSQL `1000000` | The database's estimated query cost. Dearer queries are not started. `0` turns it off. MySQL has none, and any other value is refused |
@@ -234,6 +236,10 @@ The report holds the permission check, the policy and its hash, a masking self-t
 ```sh
 docent verify-audit docent-audit.jsonl
 ```
+
+Each query has two entries: its intent, written before it runs, and its outcome. An intent with no outcome means Docent was killed during the query.
+
+If the last line is incomplete (the process was killed or the disk filled during a write), `serve` does not start. Run `docent repair-audit docent-audit.jsonl`: it removes only that piece, keeps its bytes in a file beside the log, and adds an entry saying so. It refuses if anything else is wrong with the log.
 
 This finds edited, removed and reordered lines. Keep `docent-audit.jsonl.head` with the log, since it is how lines cut from the end are found. The hashes have no secret key, so a person who can rewrite both files can rebuild them. To catch that, save the head hash somewhere else from time to time.
 

@@ -38,6 +38,20 @@ public sealed class PreflightTests(ErpDatabase db)
     [InlineData("ALTER ROLE db_ddladmin ADD MEMBER {u}", "ALTER ROLE db_ddladmin DROP MEMBER {u}", "db_ddladmin")]
     [InlineData("GRANT INSERT ON dbo.SALHDR TO {u}", "REVOKE INSERT ON dbo.SALHDR FROM {u}", "INSERT on dbo.SALHDR")]
     [InlineData("GRANT UPDATE ON dbo.SALHDR (REMARK) TO {u}", "REVOKE UPDATE ON dbo.SALHDR (REMARK) FROM {u}", "column dbo.SALHDR.REMARK")]
+    // The column check only looks at objects with a permission on a single column, so each way to have one.
+    [InlineData("CREATE ROLE clerks; GRANT UPDATE ON dbo.SALHDR (REMARK) TO clerks; ALTER ROLE clerks ADD MEMBER {u}",
+        "ALTER ROLE clerks DROP MEMBER {u}; REVOKE UPDATE ON dbo.SALHDR (REMARK) FROM clerks; DROP ROLE clerks", "column dbo.SALHDR.REMARK")]
+    [InlineData("CREATE ROLE outer1; CREATE ROLE inner1; ALTER ROLE outer1 ADD MEMBER inner1; ALTER ROLE inner1 ADD MEMBER {u}; "
+            + "GRANT UPDATE ON dbo.SALHDR (REMARK) TO outer1",
+        "REVOKE UPDATE ON dbo.SALHDR (REMARK) FROM outer1; ALTER ROLE inner1 DROP MEMBER {u}; "
+            + "ALTER ROLE outer1 DROP MEMBER inner1; DROP ROLE inner1; DROP ROLE outer1", "column dbo.SALHDR.REMARK")]
+    [InlineData("GRANT UPDATE ON dbo.SALHDR (REMARK) TO public", "REVOKE UPDATE ON dbo.SALHDR (REMARK) FROM public",
+        "column dbo.SALHDR.REMARK")]
+    [InlineData("GRANT UPDATE ON dbo.VW_EMP (EMPNM) TO {u}", "REVOKE UPDATE ON dbo.VW_EMP (EMPNM) FROM {u}",
+        "column dbo.VW_EMP.EMPNM")]
+    // The deny makes the table as a whole answer no, while the other columns can still be written.
+    [InlineData("GRANT UPDATE ON dbo.SALHDR TO {u}; DENY UPDATE ON dbo.SALHDR (NETAMT) TO {u}",
+        "REVOKE UPDATE ON dbo.SALHDR (NETAMT) FROM {u}; REVOKE UPDATE ON dbo.SALHDR FROM {u}", "column dbo.SALHDR.REMARK")]
     [InlineData("GRANT DELETE ON SCHEMA::hidden TO {u}", "REVOKE DELETE ON SCHEMA::hidden FROM {u}", "DELETE on schema hidden")]
     [InlineData("GRANT ALTER ON dbo.SALHDR TO {u}", "REVOKE ALTER ON dbo.SALHDR FROM {u}", "ALTER on dbo.SALHDR")]
     [InlineData("GRANT TAKE OWNERSHIP ON dbo.SALHDR TO {u}", "REVOKE TAKE OWNERSHIP ON dbo.SALHDR FROM {u}", "TAKE OWNERSHIP")]

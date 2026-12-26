@@ -100,7 +100,16 @@ public sealed class MySqlQueryRunner(string connectionString) : IQueryRunner
 
             var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList();
             var rows = new List<IReadOnlyList<object?>>();
-            var charsLeft = (long)policy.MaxChars;
+            long charsLeft;
+            try { charsLeft = ResultBudget.AfterColumns(policy, columns); }
+            catch (QueryFailedException)
+            {
+                // Closing the reader would otherwise pull every row across the network.
+                command.Cancel();
+                try { await reader.DisposeAsync(); }
+                catch (MySqlException e) when (e.ErrorCode == MySqlErrorCode.QueryInterrupted) { }
+                throw;
+            }
             var truncated = false;
             var budget = new MaskedBudget(policy);
 
@@ -152,7 +161,12 @@ public sealed class MySqlQueryRunner(string connectionString) : IQueryRunner
             var type = reader.GetDataTypeName(i);
             if (type.Contains("GEOMETRY", StringComparison.OrdinalIgnoreCase))
                 throw new QueryFailedException("A column has a type that cannot be returned. Use ST_AsText or leave it out.");
-            if (reader.IsDBNull(i)) continue;
+            if (reader.IsDBNull(i))
+            {
+                left -= masked.Fixed(i) ? MaskedBudget.Cost : ResultBudget.Least;
+                if (left < 0) return null;
+                continue;
+            }
 
             var value = type.Contains("DECIMAL", StringComparison.OrdinalIgnoreCase) ? ReadDecimal(reader, i) : reader.GetValue(i);
             // Zero and partly zero dates have no .NET value.
@@ -177,7 +191,7 @@ public sealed class MySqlQueryRunner(string connectionString) : IQueryRunner
                     value = new UnshownValue(converted);
             }
             row[i] = value;
-            left -= size;
+            left -= masked.Fixed(i) ? size : ResultBudget.Charge(size);
             if (left < 0) return null;
         }
 
