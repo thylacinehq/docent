@@ -55,6 +55,12 @@ public sealed class SqlServerPreflight(string connectionString, Policy? policy =
                    + N', but it must be dbo (ALTER USER ... WITH DEFAULT_SCHEMA = dbo)'
             WHERE ISNULL(SCHEMA_NAME(), N'') <> N'dbo'
             """),
+        // A login denied this cannot see its own deny row, so the effective right is what gets asked. The login
+        // script grants it; without it some of what the login may do is hidden from the checks below.
+        ("definition visibility", """
+            SELECT N'cannot view definitions in this database, so its rights cannot be checked (GRANT VIEW DEFINITION)'
+            WHERE ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), 'DATABASE', 'VIEW DEFINITION'), 0) <> 1
+            """),
     ];
 
     // Run in every database the login can open, system databases included.
@@ -106,6 +112,14 @@ public sealed class SqlServerPreflight(string connectionString, Policy? policy =
     // Run in the gateway's database and every other user database the login can open.
     private static readonly (string Name, string Sql)[] ObjectChecks =
     [
+        // What the login is stopped from seeing, the other checks cannot report.
+        ("hidden definitions", """
+            SELECT N'is denied ' + p.permission_name COLLATE DATABASE_DEFAULT + N', so its rights cannot be checked'
+            FROM sys.database_permissions p
+            WHERE p.state = 'D' AND p.permission_name IN (N'VIEW DEFINITION', N'VIEW SECURITY DEFINITION')
+              AND (p.grantee_principal_id IN (SELECT principal_id FROM sys.user_token)
+                   OR p.grantee_principal_id IN (0, DATABASE_PRINCIPAL_ID()))
+            """),
         ("database grants", GrantsTo("NOT (p.class = 1 AND p.major_id < 0)")),
         ("schema permissions", """
             SELECT N'has ' + p.permission_name COLLATE DATABASE_DEFAULT + N' on schema ' + s.name COLLATE DATABASE_DEFAULT
@@ -120,11 +134,15 @@ public sealed class SqlServerPreflight(string connectionString, Policy? policy =
         // count: a DENY on one column makes the whole object answer no while the other columns still say yes.
         ("column permissions", """
             SELECT N'has UPDATE on column ' + s.name COLLATE DATABASE_DEFAULT + N'.' + o.name COLLATE DATABASE_DEFAULT + N'.' + c.name COLLATE DATABASE_DEFAULT
-            FROM (SELECT DISTINCT major_id FROM sys.database_permissions WHERE class = 1 AND minor_id > 0) p
-            JOIN sys.objects o ON o.object_id = p.major_id
+            FROM sys.objects o
             JOIN sys.columns c ON c.object_id = o.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE o.type IN ('U','V')
+              -- A login denied a view right cannot see every permission row, so then every column is asked about.
+              -- NULL for VIEW SECURITY DEFINITION means a server older than 2022, which has no such right.
+              AND (o.object_id IN (SELECT major_id FROM sys.database_permissions WHERE class = 1 AND minor_id > 0)
+                   OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), 'DATABASE', 'VIEW DEFINITION'), 0) <> 1
+                   OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), 'DATABASE', 'VIEW SECURITY DEFINITION'), 1) <> 1)
               AND HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE', c.name, 'COLUMN') = 1
             """),
         ("user impersonation", """

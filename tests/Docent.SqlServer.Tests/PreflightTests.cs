@@ -57,6 +57,14 @@ public sealed class PreflightTests(ErpDatabase db)
     [InlineData("GRANT TAKE OWNERSHIP ON dbo.SALHDR TO {u}", "REVOKE TAKE OWNERSHIP ON dbo.SALHDR FROM {u}", "TAKE OWNERSHIP")]
     [InlineData("GRANT EXECUTE TO {u}", "REVOKE EXECUTE FROM {u}", "database permission EXECUTE")]
     [InlineData("GRANT EXECUTE ON dbo.FN_UPPER TO {u}", "REVOKE EXECUTE ON dbo.FN_UPPER FROM {u}", "EXECUTE on dbo.FN_UPPER")]
+    [InlineData("GRANT UPDATE ON dbo.SALHDR (REMARK) TO {u}; DENY VIEW SECURITY DEFINITION TO {u}",
+        "REVOKE VIEW SECURITY DEFINITION TO {u}; REVOKE UPDATE ON dbo.SALHDR (REMARK) FROM {u}", "column dbo.SALHDR.REMARK")]
+    [InlineData("GRANT UPDATE ON dbo.SALHDR (REMARK) TO {u}; DENY VIEW SECURITY DEFINITION TO public",
+        "REVOKE VIEW SECURITY DEFINITION TO public; REVOKE UPDATE ON dbo.SALHDR (REMARK) FROM {u}", "column dbo.SALHDR.REMARK")]
+    [InlineData("DENY VIEW DEFINITION TO {u}",
+        "REVOKE VIEW DEFINITION TO {u}; GRANT VIEW DEFINITION TO {u}", "rights cannot be checked")]
+    [InlineData("DENY VIEW DEFINITION ON dbo.SALHDR TO {u}",
+        "REVOKE VIEW DEFINITION ON dbo.SALHDR FROM {u}", "rights cannot be checked")]
     [InlineData("GRANT EXECUTE ON dbo.FN_UPPER TO public", "REVOKE EXECUTE ON dbo.FN_UPPER FROM public", "EXECUTE on dbo.FN_UPPER")]
     [InlineData("GRANT CREATE TABLE TO {u}", "REVOKE CREATE TABLE FROM {u}", "CREATE TABLE")]
     [InlineData("GRANT UNMASK TO {u}", "REVOKE UNMASK FROM {u}", "UNMASK")]

@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change th
 
 Fixes from a stress test. Existing configs and audit logs need no change.
 
+- SQL Server: a login blocked from viewing definitions is now refused, and hidden permission rows no longer hide a column it can change.
 - Memory: every value and column name, empty or NULL, now counts at least 4 against `max_chars`, so results made of them are cut off like any other. New key `max_columns` (default 500) refuses wider results, and a reply that is too large once written as JSON is not sent and is recorded as failed. A result can now be cut a few rows earlier than before.
 - A query is recorded twice: an intent entry before it runs and its outcome after. If the intent cannot be written, the query is not run. Both carry the same `call` value, and the activity page shows them as one.
 - One writer per server writes waiting entries together, and reading the log (`dashboard --watch`, `verify-audit`) no longer holds the write lock while it reads.
