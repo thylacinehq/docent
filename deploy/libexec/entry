@@ -1,0 +1,5 @@
+#!/bin/sh
+# The only thing a Docent SSH account can run (sshd ForceCommand). Whatever the client asked
+# for (SSH_ORIGINAL_COMMAND) and any arguments are ignored on purpose.
+user=$(/usr/bin/id -un) || exit 1
+exec /usr/bin/sudo -n -u "docent-u-$user" /usr/local/libexec/docent/run

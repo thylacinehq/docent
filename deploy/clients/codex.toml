@@ -1,0 +1,4 @@
+# Add to ~/.codex/config.toml. On Windows write the key path as C:/Users/you/.ssh/docent_ed25519
+[mcp_servers.docent]
+command = "ssh"
+args = ["-T", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", "/home/you/.ssh/docent_ed25519", "yourname@server.example.com"]

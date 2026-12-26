@@ -135,7 +135,7 @@ tables:
   dbo.TBL_STK_LEDGER:
     description: "Every stock movement. Stock on a date is the sum of IN_QTY minus OUT_QTY up to that date."
     columns:
-      TRN_TYP: "OB opening, PI purchase, SI sale, SR sales return"
+      TRN_TYP: "OB opening, PI purchase, ST transfer between godowns, SI sale, SR sales return"
       REF_ID: "ID of the source document for TRN_TYP"
       RATE: "Cost rate; value stock at the weighted average of OB and PI rows"
   dbo.TBL_GL_TRN:

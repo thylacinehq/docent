@@ -238,7 +238,7 @@ SELECT SR_ID, CONCAT('SR/', RIGHT(CONCAT('000', SR_ID), 4)), SR_DT, SI_ID, CUST_
 INSERT dbo.TBL_SR_DTL (SR_ID,LN_NO,ITEM_ID,QTY,RATE,TAXBL_AMT)
 SELECT SR_ID, 1, ITEM_ID, QTY, RATE, taxbl FROM #SR;
 
-/* ---------- purchases: each supplier delivers on the 1st, sized from that month's sales ---------- */
+/* ---------- purchases: one delivery per supplier per month, on the 1st to the 26th, sized from that month's sales ---------- */
 SELECT i.SUPP_ID, DATEFROMPARTS(YEAR(h.SI_DT), MONTH(h.SI_DT), 1) AS MDT, d.ITEM_ID,
        CAST(CEILING(SUM(d.QTY) * (95 + dbo.ZZ_RND(d.ITEM_ID*100 + DATEDIFF(month,'20250401',MIN(h.SI_DT)),'pf')%21) / 100) AS decimal(18,3)) AS QTY
 INTO #PQ
@@ -247,13 +247,14 @@ JOIN #SH h ON h.SI_ID = d.SI_ID AND h.CANCEL_FLG='N'
 JOIN dbo.TBL_ITEM_MST i ON i.ITEM_ID = d.ITEM_ID
 GROUP BY i.SUPP_ID, DATEFROMPARTS(YEAR(h.SI_DT), MONTH(h.SI_DT), 1), d.ITEM_ID;
 
-SELECT DENSE_RANK() OVER (ORDER BY q.MDT, q.SUPP_ID) AS PI_ID,
+SELECT DENSE_RANK() OVER (ORDER BY day.PDT, q.SUPP_ID) AS PI_ID,
        ROW_NUMBER() OVER (PARTITION BY q.MDT, q.SUPP_ID ORDER BY q.ITEM_ID) AS LN_NO,
-       q.SUPP_ID, CAST(q.MDT AS datetime) AS PI_DT, q.ITEM_ID, q.QTY, r.rate AS RATE, i.GST_PER, t.taxbl,
+       q.SUPP_ID, day.PDT AS PI_DT, q.ITEM_ID, q.QTY, r.rate AS RATE, i.GST_PER, t.taxbl,
        CAST(ROUND(t.taxbl*i.GST_PER/100,2) AS decimal(18,2)) AS tax
 INTO #PD
 FROM #PQ q
 JOIN dbo.TBL_ITEM_MST i ON i.ITEM_ID = q.ITEM_ID
+CROSS APPLY (SELECT CAST(DATEADD(day, dbo.ZZ_RND(q.SUPP_ID*100 + DATEDIFF(month,'20250401',q.MDT),'pidt')%26, q.MDT) AS datetime) AS PDT) day
 CROSS APPLY (SELECT CAST(ROUND(i.PUR_RT*(1+DATEDIFF(month,'20250401',q.MDT)*0.004),2) AS decimal(18,2)) AS rate) r
 CROSS APPLY (SELECT CAST(ROUND(q.QTY*r.rate,2) AS decimal(18,2)) AS taxbl) t;
 
@@ -334,10 +335,11 @@ FROM #PB GROUP BY PMT_ID, SUPP_ID;
 INSERT dbo.TBL_PMT_ADJ (PMT_ID,PI_ID,ADJ_AMT) SELECT PMT_ID,PI_ID,adj FROM #PB;
 
 /* ---------- stock ledger ---------- */
+/* Each item is received into its supplier's godown, which sends the others what they sell each month. */
 INSERT dbo.TBL_STK_LEDGER (STK_ID,TRN_DT,TRN_TYP,REF_ID,ITEM_ID,WH_ID,IN_QTY,OUT_QTY,RATE)
 SELECT ROW_NUMBER() OVER (ORDER BY x.TRN_DT, x.ord, x.REF_ID, x.ITEM_ID, x.ln), x.TRN_DT, x.TYP, x.REF_ID, x.ITEM_ID, x.WH_ID, x.INQ, x.OUTQ, x.RATE
 FROM (
-    SELECT CAST('20250401' AS datetime) AS TRN_DT, 0 AS ord, CAST('OB' AS varchar(3)) AS TYP, CAST(NULL AS int) AS REF_ID, i.ITEM_ID, 1 AS ln, 1 AS WH_ID,
+    SELECT CAST('20250401' AS datetime) AS TRN_DT, 0 AS ord, CAST('OB' AS varchar(3)) AS TYP, CAST(NULL AS int) AS REF_ID, i.ITEM_ID, 1 AS ln, i.SUPP_ID%3+1 AS WH_ID,
            CAST(CEILING(ISNULL(s.q,0)/10.0) + 5 AS decimal(18,3)) AS INQ, CAST(0 AS decimal(18,3)) AS OUTQ, i.PUR_RT AS RATE
     FROM dbo.TBL_ITEM_MST i
     LEFT JOIN (SELECT ITEM_ID, SUM(QTY) AS q FROM #PQ GROUP BY ITEM_ID) s ON s.ITEM_ID = i.ITEM_ID
@@ -345,12 +347,28 @@ FROM (
     SELECT p.PI_DT, 1, 'PI', p.PI_ID, p.ITEM_ID, p.LN_NO, h.WH_ID, p.QTY, 0, p.RATE
     FROM #PD p JOIN dbo.TBL_PI_HDR h ON h.PI_ID = p.PI_ID
     UNION ALL
-    SELECT h.SI_DT, 2, 'SI', d.SI_ID, d.ITEM_ID, d.LN_NO, h.WH_ID, 0, d.QTY, d.COST_RT
+    SELECT m.MDT, 2, 'ST', NULL, m.ITEM_ID, v.WH_ID, v.WH_ID, v.INQ, v.OUTQ, i.PUR_RT
+    FROM (SELECT DATEADD(month, DATEDIFF(month, 0, h.SI_DT), 0) AS MDT, d.ITEM_ID, h.WH_ID, SUM(d.QTY) AS QTY
+          FROM dbo.TBL_SI_DTL d JOIN dbo.TBL_SI_HDR h ON h.SI_ID = d.SI_ID WHERE h.CANCEL_FLG='N'
+          GROUP BY DATEADD(month, DATEDIFF(month, 0, h.SI_DT), 0), d.ITEM_ID, h.WH_ID) m
+    JOIN dbo.TBL_ITEM_MST i ON i.ITEM_ID = m.ITEM_ID AND m.WH_ID <> i.SUPP_ID%3+1
+    CROSS APPLY (VALUES (i.SUPP_ID%3+1, 0, m.QTY), (m.WH_ID, m.QTY, 0)) v(WH_ID, INQ, OUTQ)
+    UNION ALL
+    SELECT h.SI_DT, 3, 'SI', d.SI_ID, d.ITEM_ID, d.LN_NO, h.WH_ID, 0, d.QTY, d.COST_RT
     FROM dbo.TBL_SI_DTL d JOIN dbo.TBL_SI_HDR h ON h.SI_ID = d.SI_ID WHERE h.CANCEL_FLG='N'
     UNION ALL
-    SELECT r.SR_DT, 3, 'SR', r.SR_ID, r.ITEM_ID, 1, h.WH_ID, r.QTY, 0, i.PUR_RT
+    SELECT r.SR_DT, 4, 'SR', r.SR_ID, r.ITEM_ID, 1, h.WH_ID, r.QTY, 0, i.PUR_RT
     FROM #SR r JOIN dbo.TBL_SI_HDR h ON h.SI_ID = r.SI_ID JOIN dbo.TBL_ITEM_MST i ON i.ITEM_ID = r.ITEM_ID
 ) x;
+
+/* Enough more opening stock to cover what goes out before a month's delivery arrives. */
+UPDATE o SET IN_QTY = o.IN_QTY - s.worst
+FROM dbo.TBL_STK_LEDGER o
+JOIN (SELECT ITEM_ID, MIN(b) AS worst
+      FROM (SELECT ITEM_ID, SUM(IN_QTY - OUT_QTY) OVER (PARTITION BY ITEM_ID, WH_ID ORDER BY TRN_DT, STK_ID ROWS UNBOUNDED PRECEDING) AS b
+            FROM dbo.TBL_STK_LEDGER) x
+      GROUP BY ITEM_ID HAVING MIN(b) < 0) s ON s.ITEM_ID = o.ITEM_ID
+WHERE o.TRN_TYP = 'OB';
 
 /* ---------- employees, payroll, users ---------- */
 INSERT dbo.TBL_EMP_MST (EMP_ID,EMP_CD,EMP_NM,DEPT_NM,DOB,DOJ,AADHAAR_NO,PAN_NO,MOB_NO,EMAIL_ID,BANK_AC_NO,BASIC_SAL)

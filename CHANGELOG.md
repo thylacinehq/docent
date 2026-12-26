@@ -2,6 +2,14 @@
 
 Versions follow `major.minor.patch`. Before 1.0.0, a minor version may change the config or the commands.
 
+## 0.1.2 (2026-12-26)
+
+- Fixed a leak: `SELECT DISTINCT` inside `EXISTS`, followed by `OFFSET`, showed whether rows shared a masked or free-text value. `DISTINCT` on such columns is now rejected there too.
+- The login script now also denies the denied tables and columns in SQL Server. `docent init` writes it from the deny lists in an existing `docent.yaml`. Because of this, a synonym over a table with a denied column can no longer be queried.
+- `docent check` lists where the database's `DENY`s no longer match the config.
+- The AI is told how to count rows of a table with a denied column, and to state period, exclusions and units and to ask about ambiguous words.
+- Demo data: no godown goes below zero, purchase bills are spread through the month, and the closing stock answer (q15) is no longer 2 paise short.
+
 ## 0.1.1 (2026-12-25)
 
 - Fixed: on SQL Server 2019 and earlier, a view over a graph table listed hidden columns, which could move a mask onto the wrong column.

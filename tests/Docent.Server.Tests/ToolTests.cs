@@ -37,6 +37,26 @@ public class ToolTests
     }
 
     [Fact]
+    public async Task The_tools_say_how_to_count_around_a_hidden_column_and_what_an_answer_must_state()
+    {
+        Assert.Contains("COUNT(*)", DocentTools.QueryDescription(Policy));
+        Assert.DoesNotContain("COUNT(*)", DocentTools.QueryDescription(new Policy()));
+        foreach (var text in new[] { DocentTools.Instructions, DocentTools.QueryDescription(new Policy()) })
+        {
+            Assert.Contains("unit or currency", text);
+            Assert.Contains("ask which is meant", text);
+        }
+
+        await using var h = await Harness.StartAsync(Policy);
+        var (hidden, _) = await h.CallAsync("describe_table", ("table", "dbo.Customer"));
+        Assert.Contains("COUNT(*)", hidden);
+        Assert.DoesNotContain("Secret", hidden);
+        await using var open = await Harness.StartAsync();
+        var (all, _) = await open.CallAsync("describe_table", ("table", "dbo.Customer"));
+        Assert.DoesNotContain("COUNT(*)", all);
+    }
+
+    [Fact]
     public async Task List_tables_hides_denied_tables_and_views_over_them()
     {
         await using var h = await Harness.StartAsync(Policy);

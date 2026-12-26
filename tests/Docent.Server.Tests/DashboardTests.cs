@@ -27,7 +27,7 @@ public class DashboardTests : IDisposable
     private Task<int> RunAsync(CancellationToken ct, params string[] args) => Cli.RunAsync(
         args, new Components(new FakeGate(), new FakeMasker(), (_, _) => throw new InvalidOperationException(),
             (_, _) => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
-            (_, _, _) => "", ["india", "uae"]),
+            (_, _, _, _) => "", ["india", "uae"]),
         new CliContext(new StringReader(""), _out, _err, _ => null), ct);
 
     private Task<int> RunAsync(params string[] extra) =>

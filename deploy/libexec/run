@@ -1,0 +1,55 @@
+#!/bin/sh
+# Runs as a person's run account (docent-u-<name>). People reach it only through sudo with no
+# arguments, so they always get `serve`; `check` and `verify-audit` are for docent-admin.
+set -eu
+PATH=/usr/bin:/bin
+export PATH
+umask 077
+ulimit -c 0
+
+account=$(id -un)
+name=${account#docent-u-}
+[ "$name" != "$account" ] || { echo "docent: not a run account" >&2; exit 1; }
+conf=/etc/docent/users/$name
+state=/var/lib/docent/$name
+log=$state/audit/docent-audit.jsonl
+# The single-file build unpacks its native libraries here. Nobody else may write to it.
+export HOME="$state" DOTNET_BUNDLE_EXTRACT_BASE_DIR="$state/bundle" DOTNET_EnableDiagnostics=0
+cd "$state"
+
+mode=${1:-serve}
+if [ "$mode" = verify-audit ]; then
+  exec /usr/local/lib/docent/docent verify-audit "$log"
+fi
+
+# A different audit path would mix people into one log and lose who did what.
+grep -Eq '^audit_file:[[:space:]]+audit/docent-audit\.jsonl([[:space:]]|$)' "$conf/docent.yaml" || {
+  echo "docent: docent.yaml must say 'audit_file: audit/docent-audit.jsonl'" >&2
+  exit 1
+}
+
+# Read, never sourced: the value contains ; and may contain shell characters.
+DOCENT_CONNECTION=
+IFS= read -r DOCENT_CONNECTION <"$conf/connection" || [ -n "$DOCENT_CONNECTION" ] || {
+  echo "docent: no connection string for this access level" >&2
+  exit 1
+}
+export DOCENT_CONNECTION
+
+# Keep one person from taking the server over: three sessions at once, a capped .NET heap
+# (hex bytes, 512 MiB) and low priority. limits.conf adds the system-enforced caps.
+export DOTNET_GCHeapHardLimit=0x20000000 DOTNET_gcServer=0
+ulimit -n 1024
+if [ "$mode" = serve ]; then
+  got=no
+  for slot in 1 2 3; do
+    exec 9>"$state/bundle/slot$slot"
+    if flock -n 9; then got=yes; break; fi
+  done
+  [ $got = yes ] || { echo "docent: you already have 3 sessions open; close one" >&2; exit 1; }
+fi
+
+case $mode in
+  serve | check) exec nice -n 10 /usr/local/lib/docent/docent "$mode" --config "$conf/docent.yaml" ;;
+  *) echo "docent: unknown mode" >&2; exit 1 ;;
+esac

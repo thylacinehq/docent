@@ -208,20 +208,33 @@ public static class Cli
     private static int Init(Dictionary<string, string> options, Components components, CliContext io)
     {
         var dir = Path.GetFullPath(options.GetValueOrDefault("--dir", "."));
-        var script = components.LoginScript(
-            options.GetValueOrDefault("--database", "YourDatabase"),
-            options.GetValueOrDefault("--login", "docent_reader"),
-            options.GetValueOrDefault("--schemas", "dbo").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        var database = options.GetValueOrDefault("--database", "YourDatabase");
+        var login = options.GetValueOrDefault("--login", "docent_reader");
+        var schemas = options.GetValueOrDefault("--schemas", "dbo")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Directory.CreateDirectory(dir);
 
         var configPath = Path.Combine(dir, "docent.yaml");
         if (File.Exists(configPath)) io.Output.WriteLine($"Kept existing {configPath}");
         else Write(configPath, Templates.Config(AskNoLock(io)));
+
+        // The script denies what the config denies, so an existing config is read.
+        var policy = ConfigLoader.Load(configPath, components.PiiPacks).Policy;
+        // A line of its own inside a name could end a batch of the script early.
+        var names = schemas.Append(database).Append(login)
+            .Concat(policy.DenyTables.SelectMany(t => new[] { t.Schema, t.Name }))
+            .Concat(policy.DenyColumns.SelectMany(c => new[] { c.Table.Schema, c.Table.Name, c.Column }));
+        if (names.Any(n => n.Any(char.IsControl)))
+            throw new ConfigException("A database, login, schema, table or column name holds a control character.");
+        var script = components.LoginScript(database, login, schemas, policy);
         foreach (var (name, content) in new[] { ("docent-dictionary.yaml", Templates.Dictionary), ("docent-login.sql", script) })
         {
             var path = Path.Combine(dir, name);
-            if (File.Exists(path)) io.Output.WriteLine($"Kept existing {path}");
-            else Write(path, content);
+            if (!File.Exists(path)) Write(path, content);
+            else if (name.EndsWith(".sql") && File.ReadAllText(path) != content)
+                io.Output.WriteLine($"Kept existing {path}, which differs from the script below. "
+                    + "Delete it and run init again to write the new one.");
+            else io.Output.WriteLine($"Kept existing {path}");
         }
         io.Output.WriteLine();
         io.Output.WriteLine(script);

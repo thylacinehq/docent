@@ -9,13 +9,14 @@ internal static class Wiring
     public static Components Create() => new(
         new QueryGate(),
         new ResultMasker(),
-        (connection, _) => new SqlServerPreflight(connection),
+        (connection, policy) => new SqlServerPreflight(connection, policy),
         async (connection, ct) =>
         {
             var catalog = await SqlServerCatalog.LoadAsync(connection, ct);
             return new LoadedCatalog(catalog, [.. catalog.Excluded.Select(e => (e.Name, e.Reason))]);
         },
         connection => new SqlServerQueryRunner(connection),
-        (database, login, schemas) => LeastPrivilegeScript.For(database, login, schemas),
+        (database, login, schemas, policy) =>
+            LeastPrivilegeScript.For(database, login, schemas, policy.DenyTables, policy.DenyColumns),
         [.. ResultMasker.DefaultPacks.Keys]);
 }

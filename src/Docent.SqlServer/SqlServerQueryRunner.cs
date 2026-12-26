@@ -257,7 +257,10 @@ public sealed class SqlServerQueryRunner(string connectionString) : IQueryRunner
             207 => "A column name in the query does not exist.",
             208 => "A table or view in the query does not exist.",
             209 => "A column name is ambiguous. Qualify it with its table.",
-            229 or 230 or 262 or 916 => "The database login is not allowed to read something in this query.",
+            229 or 262 or 916 => "The database login is not allowed to read something in this query.",
+            230 => "The database login is not allowed to read a column this query needs. SQL Server also refuses "
+                + "COUNT(*), COUNT(1) and EXISTS (SELECT * ...) when the query names no column of a table that has a "
+                + "denied one: count a named column instead, such as COUNT(t.<key column>), or select one in EXISTS.",
             241 or 242 or 245 or 248 or 8114 or 8169 or 9803 =>
                 "A value could not be converted to the requested type. Use TRY_CAST or TRY_CONVERT.",
             220 or 232 or 517 or 8115 => "A calculation or conversion overflowed.",

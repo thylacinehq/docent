@@ -15,7 +15,8 @@ public class CliTests : IDisposable
         (_, _) => new FakePreflight(safe),
         (_, _) => Task.FromResult(new LoadedCatalog(FakeCatalog.Sample(), [(new("dbo", "Encrypted"), "its definition is encrypted")])),
         _ => new FakeRunner(),
-        (database, login, schemas) => $"-- fake script for {database} {login} {string.Join('+', schemas)}",
+        (database, login, schemas, policy) =>
+            $"-- fake script for {database} {login} {string.Join('+', schemas)} deny {string.Join('+', policy.DenyTables)}",
         ["india", "uae"]);
 
     private Task<int> RunAsync(Components components, string input, params string[] args) => Cli.RunAsync(
@@ -50,6 +51,19 @@ public class CliTests : IDisposable
         Config("max_rows: 3");
         await RunAsync(Fakes(), "y\n", "init", "--dir", _dir.Path);
         Assert.Equal("max_rows: 3", File.ReadAllText(_dir.File("docent.yaml")));
+    }
+
+    [Fact]
+    public async Task Init_writes_the_script_for_the_deny_lists_in_an_existing_config()
+    {
+        Config("deny_tables: [dbo.Payroll]");
+        Assert.Equal(0, await RunAsync(Fakes(), "", "init", "--dir", _dir.Path));
+        Assert.Contains("deny dbo.Payroll", File.ReadAllText(_dir.File("docent-login.sql")));
+
+        Config("deny_tables: [dbo.Users]");
+        await RunAsync(Fakes(), "", "init", "--dir", _dir.Path);
+        Assert.Contains("deny dbo.Payroll", File.ReadAllText(_dir.File("docent-login.sql")));
+        Assert.Contains("differs from the script below", _out.ToString());
     }
 
     [Fact]

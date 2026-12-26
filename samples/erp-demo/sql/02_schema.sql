@@ -237,7 +237,7 @@ CREATE TABLE dbo.TBL_PMT_ADJ (
 CREATE TABLE dbo.TBL_STK_LEDGER (
     STK_ID    int           NOT NULL CONSTRAINT PK_STK PRIMARY KEY,
     TRN_DT    datetime      NOT NULL,
-    TRN_TYP   varchar(3)    NOT NULL,         -- OB opening, PI purchase, SI sale, SR return
+    TRN_TYP   varchar(3)    NOT NULL,         -- OB opening, PI purchase, ST godown transfer, SI sale, SR return
     REF_ID    int           NULL,
     ITEM_ID   int           NOT NULL REFERENCES dbo.TBL_ITEM_MST (ITEM_ID),
     WH_ID     int           NOT NULL REFERENCES dbo.TBL_WH_MST (WH_ID),

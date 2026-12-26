@@ -8,7 +8,7 @@ namespace Docent.SqlServer;
 /// Proves the login cannot write by reading its effective permissions from the server and
 /// comparing them with a short list of harmless ones. Anything else, or any check that fails, is unsafe.
 /// </summary>
-public sealed class SqlServerPreflight(string connectionString) : IPreflight
+public sealed class SqlServerPreflight(string connectionString, Policy? policy = null) : IPreflight
 {
     // Each query returns one text column, one row per problem.
     private static readonly (string Name, string Sql)[] ServerChecks =
@@ -170,6 +170,32 @@ public sealed class SqlServerPreflight(string connectionString) : IPreflight
         SELECT N'linked server is defined: ' + name COLLATE DATABASE_DEFAULT FROM sys.servers WHERE is_linked = 1
         """;
 
+    // Not about writing either: whether SQL Server itself still refuses what the config denies, and only that.
+    private static string DenyDifferences(Policy policy) => $"""
+        SET NOCOUNT ON;
+        {LeastPrivilegeScript.Wanted([.. policy.DenyTables.Select(t => (t, (string?)null)),
+            .. policy.DenyColumns.Select(c => (c.Table, (string?)c.Column))])}
+        {LeastPrivilegeScript.Walk}
+        SELECT N'DENY missing: the login can still read ' + OBJECT_SCHEMA_NAME(d.id) COLLATE DATABASE_DEFAULT + N'.'
+               + o.name COLLATE DATABASE_DEFAULT + ISNULL(N'.' + COL_NAME(d.id, NULLIF(d.col, 0)) COLLATE DATABASE_DEFAULT, N'')
+               + N' (run the login script again)'
+        FROM @deny d JOIN sys.objects o ON o.object_id = d.id
+        CROSS APPLY (SELECT QUOTENAME(OBJECT_SCHEMA_NAME(d.id)) + N'.' + QUOTENAME(o.name) AS name) n
+        WHERE o.type IN ('U', 'V', 'SN', 'IF', 'TF')
+          AND (HAS_PERMS_BY_NAME(n.name, 'OBJECT', 'SELECT') = 1
+               OR EXISTS (SELECT 1 FROM sys.columns c WHERE c.object_id = d.id AND (d.col = 0 OR c.column_id = d.col)
+                          AND HAS_PERMS_BY_NAME(n.name, 'OBJECT', 'SELECT', c.name, 'COLUMN') = 1))
+        UNION ALL
+        SELECT N'DENY not in the config: ' + OBJECT_SCHEMA_NAME(p.major_id) COLLATE DATABASE_DEFAULT + N'.'
+               + OBJECT_NAME(p.major_id) COLLATE DATABASE_DEFAULT
+               + ISNULL(N'.' + COL_NAME(p.major_id, NULLIF(p.minor_id, 0)) COLLATE DATABASE_DEFAULT, N'')
+               + N' is denied to this user (REVOKE SELECT if it should be readable)'
+        FROM sys.database_permissions p
+        WHERE p.class = 1 AND p.state = 'D' AND p.permission_name = N'SELECT'
+          AND p.grantee_principal_id = DATABASE_PRINCIPAL_ID()
+          AND NOT EXISTS (SELECT 1 FROM @deny d WHERE d.id = p.major_id AND d.col IN (0, p.minor_id))
+        """;
+
     public async Task<PreflightReport> CheckAsync(CancellationToken ct)
     {
         var findings = new List<string>();
@@ -219,6 +245,8 @@ public sealed class SqlServerPreflight(string connectionString) : IPreflight
             }
 
             await Run(connection, "server options", Notes, notes, "");
+            if (policy is not null)
+                await Run(connection, "the database's DENYs against the config", DenyDifferences(policy), notes, "");
         }
         catch (Exception e) when (e is SqlException or InvalidOperationException or ArgumentException or FormatException)
         {

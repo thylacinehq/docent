@@ -12,5 +12,5 @@ public sealed record Components(
     Func<string, Policy, IPreflight> Preflight,
     Func<string, CancellationToken, Task<LoadedCatalog>> LoadCatalog,
     Func<string, IQueryRunner> Runner,
-    Func<string, string, IReadOnlyList<string>, string> LoginScript,
+    Func<string, string, IReadOnlyList<string>, Policy, string> LoginScript,
     IReadOnlyCollection<string> PiiPacks);

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "docent": {
+      "command": "ssh",
+      "args": [
+        "-T",
+        "-o", "BatchMode=yes",
+        "-o", "IdentitiesOnly=yes",
+        "-i", "/home/you/.ssh/docent_ed25519",
+        "yourname@server.example.com"
+      ]
+    }
+  }
+}

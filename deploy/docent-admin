@@ -1,0 +1,241 @@
+#!/bin/sh
+# Manage access levels and people on a Docent server. Run as root.
+set -eu
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+
+usage() {
+  cat >&2 <<'END'
+docent-admin [--dry-run] <command>            --dry-run: say what would change, change nothing
+docent-admin add-level <level> [--database <name>] [--schemas dbo,sales]   (again: re-apply permissions, rewrite a deleted login script)
+docent-admin set-connection <level>            reads the connection string without showing it
+docent-admin add-user <name> <level> <key.pub> add a person, or change their level or key
+docent-admin remove-user <name>                take access away; the audit log is kept
+docent-admin list
+docent-admin check <name>                      `docent check` exactly as that person's session runs it
+docent-admin verify-audit <name>
+END
+  exit 1
+}
+die() { echo "docent-admin: $*" >&2; exit 1; }
+# Becomes part of account names (docent-u-<name>, limit 32) and file paths.
+valid() {
+  printf '%s' "$1" | grep -Eqx '[a-z][a-z0-9_-]{0,22}' || die "'$1': use up to 23 of a-z 0-9 _ -, starting with a letter"
+}
+level_dir() { valid "$1"; [ -d "/etc/docent/levels/$1" ] || die "no access level '$1'"; }
+member() { id -nG "$1" | tr ' ' '\n' | grep -qx "$2"; }
+
+perms() {
+  dir=/etc/docent/levels/$1
+  chown -R "root:docent-l-$1" "$dir"
+  chmod 0750 "$dir"
+  find "$dir" -type f -exec chmod 0640 {} +
+}
+
+add_level() {
+  level=$1; shift
+  valid "$level"
+  database=YourDatabase
+  schemas=dbo
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case $1 in
+      --database) database=$2 ;;
+      --schemas) schemas=$2 ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  if [ "$dry" = yes ]; then
+    echo "Would create group docent-l-$level and /etc/docent/levels/$level (database $database, schemas $schemas)."
+    return
+  fi
+  getent group "docent-l-$level" >/dev/null || groupadd -r "docent-l-$level"
+  dir=/etc/docent/levels/$level
+  install -d -m 0750 "$dir"
+  # init keeps files that exist, so this also rewrites a login script the admin deleted.
+  if [ ! -f "$dir/docent.yaml" ] || [ ! -f "$dir/docent-login.sql" ]; then
+    unpack=$(mktemp -d)
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR="$unpack" /usr/local/lib/docent/docent init --dir "$dir" \
+      --database "$database" --login "docent_$level" --schemas "$schemas"
+    rm -rf "$unpack"
+    sed -i 's|^audit_file: docent-audit\.jsonl.*|audit_file: audit/docent-audit.jsonl   # keep as it is: one log per person|' "$dir/docent.yaml"
+  fi
+  [ -f "$dir/connection" ] || install -m 0640 /dev/null "$dir/connection"
+  perms "$level"
+  echo "Level '$level' is in $dir. Run its docent-login.sql on SQL Server, then: docent-admin set-connection $level"
+}
+
+set_connection() {
+  level_dir "$1"
+  if [ "$dry" = yes ]; then echo "Would replace the connection string of level $1."; return; fi
+  value=
+  if [ -t 0 ]; then
+    printf 'Connection string for level %s (hidden): ' "$1" >&2
+    saved=$(stty -g)
+    trap 'stty "$saved"' EXIT INT TERM
+    stty -echo
+    IFS= read -r value || true
+    stty "$saved"
+    trap - EXIT INT TERM
+    echo >&2
+  else
+    IFS= read -r value || true
+  fi
+  [ -n "$value" ] || die "nothing entered; the old value is kept"
+  file=/etc/docent/levels/$1/connection
+  install -m 0640 -g "docent-l-$1" /dev/null "$file"
+  printf '%s\n' "$value" >"$file"
+  echo "Saved. New sessions use it."
+}
+
+add_user() {
+  name=$1 level=$2 key=$3
+  valid "$name"
+  level_dir "$level"
+  [ -f "$key" ] || die "no such key file: $key"
+  # One bare public key: options in front of it could widen what it allows.
+  [ "$(grep -c . "$key")" = 1 ] || die "$key must hold exactly one public key"
+  grep -Eq '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) ' "$key" \
+    || die "$key must start with the key type, for example ssh-ed25519"
+  ssh-keygen -l -f "$key" >/dev/null || die "$key is not a public key"
+  # An existing ordinary account would lose its shell access, or keep its own rights.
+  if id "$name" >/dev/null 2>&1 && ! member "$name" docent-ssh; then
+    die "an account '$name' already exists and was not made by Docent; pick another name"
+  fi
+  if ! id "$name" >/dev/null 2>&1 && getent group "$name" >/dev/null; then
+    die "a group '$name' already exists; pick another name"
+  fi
+  if [ "$dry" = yes ]; then
+    echo "Would create or update accounts $name and docent-u-$name (level $level), their key, one sudo rule and resource limits."
+    return
+  fi
+
+  run=docent-u-$name
+  state=/var/lib/docent/$name
+  conf=/etc/docent/users/$name
+  id "$run" >/dev/null 2>&1 || useradd -r -U -M -d "$state" -s /usr/sbin/nologin "$run"
+  usermod -G "docent-l-$level" "$run"
+
+  install -d -o root -g root -m 0755 "$state"
+  install -d -o "$run" -g "$run" -m 0700 "$state/audit" "$state/bundle"
+  # A name used before has log files owned by the old account.
+  chown -R "$run:$run" "$state/audit" "$state/bundle"
+
+  install -d -o root -g "$run" -m 0750 "$conf"
+  # Docent resolves audit_file and dictionary from the folder of the config path it is given,
+  # so links here give a shared level config and a log per person.
+  for f in docent.yaml docent-dictionary.yaml connection; do
+    ln -sfn "/etc/docent/levels/$level/$f" "$conf/$f"
+  done
+  ln -sfn "$state/audit" "$conf/audit"
+
+  id "$name" >/dev/null 2>&1 || useradd -U -M -d / -s /bin/sh "$name"
+  # '*' allows no password at all without marking the account locked, which would block keys too.
+  usermod -p '*' -s /bin/sh -d / -G docent-ssh "$name"
+  install -o root -g root -m 0644 /dev/null "/etc/docent/keys/$name"
+  printf 'restrict,command="/usr/local/libexec/docent/entry" %s\n' "$(grep . "$key")" >"/etc/docent/keys/$name"
+
+  rule=$(mktemp)
+  cat >"$rule" <<END
+Defaults:$name env_reset, !requiretty
+$name ALL=($run) NOPASSWD: /usr/local/libexec/docent/run ""
+END
+  visudo -cq -f "$rule" || { rm -f "$rule"; die "sudo rule did not validate"; }
+  install -o root -g root -m 0440 "$rule" "/etc/sudoers.d/docent-$name"
+  rm -f "$rule"
+  visudo -cq || { rm -f "/etc/sudoers.d/docent-$name"; die "sudo configuration did not validate; the rule was removed"; }
+
+  # Prove sshd will really apply the restrictions to this account.
+  effective=$(sshd -T -C "user=$name,host=localhost,addr=127.0.0.1")
+  for want in 'forcecommand /usr/local/libexec/docent/entry' 'permittty no' 'disableforwarding yes' \
+    "authorizedkeysfile /etc/docent/keys/%u" 'passwordauthentication no'; do
+    if ! printf '%s\n' "$effective" | grep -qix "$want"; then
+      rm -f "/etc/docent/keys/$name"
+      die "sshd does not apply '$want' to $name (another sshd setting wins?). Their key was removed."
+    fi
+  done
+  if [ -d /run/systemd/system ]; then
+    slice=/etc/systemd/system/user-$(id -u "$name").slice.d
+    install -d -m 0755 "$slice"
+    install -m 0644 /etc/docent/limits.conf "$slice/50-docent.conf"
+    systemctl daemon-reload
+  else
+    echo "Warning: no systemd here, so memory and CPU are not capped by the system."
+  fi
+  echo "User '$name' has level '$level'. Check with: docent-admin check $name"
+}
+
+# Every process of one account. Read from /proc: minimal servers may lack pkill and ps.
+end_processes() {
+  uid=$(id -u "$1")
+  for status in /proc/[0-9]*/status; do
+    if [ "$(awk '/^Uid:/{print $2}' "$status" 2>/dev/null)" = "$uid" ]; then
+      pid=${status#/proc/}
+      kill -KILL "${pid%/status}" 2>/dev/null || true
+    fi
+  done
+}
+
+remove_user() {
+  valid "$1"
+  id "$1" >/dev/null 2>&1 && ! member "$1" docent-ssh && die "'$1' is not a Docent account"
+  [ -e "/etc/docent/users/$1" ] || [ -e "/etc/docent/keys/$1" ] || id "docent-u-$1" >/dev/null 2>&1 \
+    || die "no such Docent user '$1'"
+  if [ "$dry" = yes ]; then
+    echo "Would end sessions of $1, delete accounts $1 and docent-u-$1, their key, sudo rule and limits. The audit log stays."
+    return
+  fi
+  rm -f "/etc/docent/keys/$1" "/etc/sudoers.d/docent-$1"
+  if id "$1" >/dev/null 2>&1; then
+    slice=/etc/systemd/system/user-$(id -u "$1").slice.d
+    if [ -f "$slice/50-docent.conf" ]; then
+      rm -f "$slice/50-docent.conf"
+      rmdir "$slice" 2>/dev/null || true
+      systemctl daemon-reload
+    fi
+  fi
+  # End their open sessions, then remove the accounts.
+  for account in "docent-u-$1" "$1"; do
+    if id "$account" >/dev/null 2>&1; then
+      end_processes "$account"
+      sleep 1
+      userdel "$account"
+    fi
+  done
+  rm -rf "/etc/docent/users/$1" "/var/lib/docent/$1/bundle"
+  if [ -d "/var/lib/docent/$1" ]; then
+    chown -R root:root "/var/lib/docent/$1"
+    chmod 0700 "/var/lib/docent/$1"
+  fi
+  echo "Removed '$1'. Audit log kept in /var/lib/docent/$1/audit."
+}
+
+as_user() {
+  valid "$1"
+  id "docent-u-$1" >/dev/null 2>&1 || die "no such user '$1'"
+  exec runuser -u "docent-u-$1" -- env -i /usr/local/libexec/docent/run "$2"
+}
+
+dry=no
+if [ "${1:-}" = --dry-run ]; then dry=yes; shift; fi
+[ $# -ge 1 ] || usage
+command=$1
+shift
+[ "$(id -u)" = 0 ] || die "run as root (sudo)"
+case $command in
+  add-level) [ $# -ge 1 ] || usage; add_level "$@" ;;
+  set-connection) [ $# = 1 ] || usage; set_connection "$1" ;;
+  add-user) [ $# = 3 ] || usage; add_user "$@" ;;
+  remove-user) [ $# = 1 ] || usage; remove_user "$1" ;;
+  list)
+    for d in /etc/docent/users/*; do
+      [ -d "$d" ] || continue
+      printf '%s\t%s\n' "${d##*/}" "$(basename "$(dirname "$(readlink "$d/docent.yaml")")")"
+    done
+    ;;
+  check) [ $# = 1 ] || usage; as_user "$1" check ;;
+  verify-audit) [ $# = 1 ] || usage; as_user "$1" verify-audit ;;
+  *) usage ;;
+esac

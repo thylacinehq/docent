@@ -8,7 +8,7 @@ AI assistant  <-- MCP -->  Docent  <-- read-only login -->  SQL Server
 
 The assistant never gets the connection string. It sends SQL to Docent, which checks it, runs it, masks the result and records it.
 
-**Version 0.1.1, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
+**Version 0.1.2, pre-release.** See the [changelog](CHANGELOG.md). Tested on Linux with a demo database of invented data. It has not been run on Windows or against a real ERP, and has had no outside security review. Do not point it at production data yet.
 
 Docent reduces risk; it does not remove it. Rows you query still go to your AI provider.
 
@@ -16,7 +16,7 @@ Docent reduces risk; it does not remove it. Rows you query still go to your AI p
 
 - Accepts one SELECT per call, checked with Microsoft's T-SQL parser (ScriptDom). What it cannot parse, it rejects.
 - Refuses to start if the database login can write.
-- Hides the tables and columns you deny, and masks the columns you list. A computed column built from one of them is covered too.
+- Hides the tables and columns you deny (the login script also denies them in SQL Server), and masks the columns you list. A computed column built from one of them is covered too.
 - Refuses a query that SQL Server estimates to be too expensive, and stops one that runs too long.
 - Records each tool call in a hash-chained audit log before the reply is sent.
 - Explains cryptic ERP names to the AI through a data dictionary, with join paths and example queries.
@@ -46,7 +46,9 @@ docent init --database ERP --schemas dbo --dir my-docent
 
 It asks whether to allow `NOLOCK`, then writes `docent.yaml`, `docent-dictionary.yaml` and `docent-login.sql`. Files that already exist are kept.
 
-**3. Create the login.** Open `docent-login.sql`, replace `CHANGE_ME` with a strong password, and have an admin run it in SSMS or `sqlcmd`.
+To have SQL Server refuse denied data too, fill in `deny_tables` and `deny_columns` in `docent.yaml`, delete `docent-login.sql`, and run the same `init` command again. It reads your config and writes a script with the matching `DENY` statements.
+
+**3. Create the login.** Open `docent-login.sql`, replace `CHANGE_ME` with a strong password, and have an admin run it in SSMS or `sqlcmd`. Read its output for errors: if it cannot apply a `DENY`, it grants no `SELECT`.
 
 **4. Set the connection string** in an environment variable.
 
@@ -105,8 +107,8 @@ Unknown keys and bad values stop Docent from starting. So does a denied or maske
 | `connection_env` | `DOCENT_CONNECTION` | Name of the variable with the connection string |
 | `audit_file` | `docent-audit.jsonl` | Relative to the config file's folder |
 | `dictionary` | none | Data dictionary file |
-| `deny_tables` | `[]` | `schema.table`. Views over them are hidden too |
-| `deny_columns` | `[]` | `schema.table.column`. Any reference is rejected |
+| `deny_tables` | `[]` | `schema.table`. Views over them are hidden too. Also denied in SQL Server by the login script |
+| `deny_columns` | `[]` | `schema.table.column`. Any reference is rejected. Also denied in SQL Server by the login script |
 | `mask_columns` | `[]` | Selectable, values come back masked |
 | `text_columns` | `[]` | `schema.table.column` holding free text. Selectable as it is and pattern-scanned; no functions, filters, joins or sorting |
 | `allow_nolock` | `false` | Permits `WITH (NOLOCK)`, which reads uncommitted data |
@@ -121,6 +123,17 @@ Unknown keys and bad values stop Docent from starting. So does a denied or maske
 Outside masked columns, Docent looks for email addresses, and with `india` for PAN, GSTIN, Aadhaar and Indian mobile numbers. With `uae` it looks for Emirates ID and UAE mobile numbers. It does not recognise names, addresses, bank accounts or IBANs, so mask those columns.
 
 List remarks, narration and other free-text columns under `text_columns`. That is the protection for IDs typed into free text: without it, SQL functions can rewrite such a value so the result scan no longer recognises it.
+
+### What SQL Server itself refuses
+
+The login script denies `SELECT` on each denied table and column, so those rules do not rest on Docent's query check alone. SQL Server skips a `DENY` on a table when a view, synonym, inline function or computed column of the same owner reads it, so the script finds those and denies them as well. It lists everything it denied when it runs.
+
+- A view or synonym over a table with a denied column is denied as a whole if it reads that column (a synonym always is). Query the table instead.
+- On a table with a denied column, SQL Server refuses `COUNT(*)`, `COUNT(1)` and `EXISTS (SELECT * ...)` when the query names no other column of that table. `COUNT(Id)` works, and Docent tells the AI so.
+- Run the script again after changing the deny lists, or after adding or changing views, synonyms or functions. It keeps an existing login and its password.
+- Running it again never removes a `DENY`. After taking a name off a deny list, an admin has to `REVOKE SELECT` on it, and on the views and synonyms that were denied with it.
+- `docent check` compares the database's `DENY`s with your config, and lists under its notes what the login can still read and what is denied to it but no longer in the config. It does not block `serve`.
+- Masked columns are not denied: the login can read them, and only Docent masks them.
 
 A computed column takes its rule from what it reads. A column that is only a copy of a masked or free-text column is treated like that column. Anything else computed from a denied, masked or free-text column is denied, including through views. `docent check` lists the columns this applies to.
 

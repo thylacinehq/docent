@@ -199,12 +199,13 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
 
         var outputs = new List<Col>();
         var copied = new List<(Source Source, Col Column)>();
+        var distinct = spec.UniqueRowFilter == UniqueRowFilter.Distinct;
         foreach (var element in spec.SelectElements)
         {
             switch (element)
             {
                 case SelectStarExpression star:
-                    Star(star, sources, outputs, copied, exists);
+                    Star(star, sources, outputs, copied, unread: exists && !distinct);
                     break;
                 case SelectScalarExpression scalar:
                     outputs.Add(Projection(scalar, scope, copied));
@@ -218,7 +219,8 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
             if (!copied.Any(c => ReferenceEquals(c.Source, source) && ReferenceEquals(c.Column, column)))
                 throw new Rejected($"masked column {column.Mask!.Table}.{column.Mask.Column} can be in GROUP BY only if it is also selected");
 
-        if (spec.UniqueRowFilter == UniqueRowFilter.Distinct && !exists) NoMask(outputs, "SELECT DISTINCT");
+        // Also inside EXISTS: DISTINCT compares rows, and OFFSET then tells how many differed.
+        if (distinct) NoMask(outputs, "SELECT DISTINCT");
         Tail(spec, outputs, outer, scope);
         if (spec.ForClause is not null) NoMask(outputs, "FOR XML");
         return outputs;
@@ -337,7 +339,7 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
     private const int MaxExpanded = 100_000;
 
     private void Star(SelectStarExpression star, List<Source> sources, List<Col> outputs,
-        List<(Source, Col)> copied, bool exists)
+        List<(Source, Col)> copied, bool unread)
     {
         IReadOnlyList<Source> picked = sources;
         if (star.Qualifier is { } qualifier)
@@ -353,8 +355,8 @@ internal sealed class Binder(Policy policy, ICatalog catalog, ViewTraces traces,
         foreach (var source in picked)
         foreach (var column in source.Columns)
         {
-            // EXISTS never reads its select list.
-            if (column.Deny is not null && !exists && !InView)
+            // EXISTS never reads its select list, unless DISTINCT compares it.
+            if (column.Deny is not null && !unread && !InView)
                 throw new Rejected($"* includes the restricted column {column.Deny.Table}.{column.Deny.Column}; list the columns you need");
             if (outputs.Count >= MaxColumns || ++traces.Expanded > MaxExpanded)
                 throw new Rejected("* expands to too many columns; list the columns you need");

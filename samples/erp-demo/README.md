@@ -10,7 +10,7 @@ With the `docent-mssql` container running:
 ./load.sh
 ```
 
-It creates the `DocentDemo` database, or drops and recreates its objects if they already exist. Two loads give the same rows. It stops with an error if a voucher does not balance, stock goes negative, an invoice header does not add up, or the debtors account disagrees with the open bills.
+It creates the `DocentDemo` database, or drops and recreates its objects if they already exist. Two loads give the same rows. It stops with an error if a voucher does not balance, stock goes negative (in total or in any godown), an invoice header does not add up, or the debtors account disagrees with the open bills.
 
 Without the container, from `sql/`: `sqlcmd -S 127.0.0.1,1433 -U sa -C -b -I -i load.sql`.
 
@@ -28,8 +28,8 @@ Without the container, from `sql/`: `sqlcmd -S 127.0.0.1,1433 -U sa -C -b -I -i 
 |---|---|
 | Sales | `TBL_SI_HDR` 5,000 and `TBL_SI_DTL` 15,137; `TBL_SO_HDR` 1,773; `TBL_SR_HDR` 202 |
 | Purchases | `TBL_PI_HDR` 1,200 and `TBL_PI_DTL` 5,508; `TBL_PO_HDR` 1,240 |
-| Money | `TBL_RCPT` 3,636; `TBL_PMT` 929; `TBL_GL_TRN` 35,577 |
-| Stock | `TBL_STK_LEDGER` 20,808; `TBL_ITEM_MST` 300 |
+| Money | `TBL_RCPT` 3,636; `TBL_PMT` 916; `TBL_GL_TRN` 35,551 |
+| Stock | `TBL_STK_LEDGER` 34,168; `TBL_ITEM_MST` 300 |
 | Parties | `TBL_CUST_MST` 200; `TBL_SUPP_MST` 60 |
 | To be denied | `TBL_EMP_MST` 45; `TBL_PAY_HDR` 20; `TBL_PAY_DTL` 900; `TBL_USR_MST` 5 |
 
@@ -62,12 +62,12 @@ Give the AI only the `question` text from `questions/questions.yaml` and compare
 
 ## What the gate does with these files
 
-The queries were written as ERP reports, not to suit the gate. Run through `docent serve` (published linux-x64 build of the working tree) with the sample policy and a login made by `docent init`, on 25 December 2026:
+The queries were written as ERP reports, not to suit the gate. Run through `docent serve` (published linux-x64 build of 0.1.2) with the sample policy and a login made by `docent init` and its script, on 26 December 2026:
 
-- `queries/`: 31 of 35 accepted.
+- `queries/`: 30 of 35 accepted.
 - `questions/*.sql`: 20 of 20 accepted, and all 20 returned the rows in `questions/expected/`.
 - The 5 examples in `dictionary.yaml` were accepted.
-- Canary patterns in replies: the end-to-end run found only the UAE numbers in `REMARKS`; a UAE mobile recogniser was added afterwards and unit-tested, not re-run end to end.
+- Canary patterns in replies, not re-run since 25 December 2026: the end-to-end run then found only the UAE numbers in `REMARKS`; a UAE mobile recogniser was added afterwards and unit-tested, not re-run end to end.
 
 The rejections:
 
@@ -75,6 +75,7 @@ The rejections:
 |---|---|
 | More than one statement (`DECLARE`, temp table) | r10, r13, r35 |
 | Free-text column in a filter (`REMARKS IS NOT NULL`) | r33 |
+| Reads `SYN_CUSTOMER`, which the login script denies whole because a synonym over a table with a denied column cannot be denied by column. Use `TBL_CUST_MST` | r11 |
 
 ## Versions
 

@@ -42,7 +42,12 @@ public sealed partial class SqlServerCatalog : ICatalog
 
         var objects = (await connection.ReadAsync("""
             SELECT o.object_id, s.name, o.name, RTRIM(o.type),
-                   ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), 'OBJECT', 'SELECT'), 0),
+                   -- A denied column makes the table-wide answer 0, though the other columns can still be read.
+                   CASE WHEN HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), 'OBJECT', 'SELECT') = 1
+                          OR (o.type = 'U' AND EXISTS (SELECT 1 FROM sys.columns c WHERE c.object_id = o.object_id
+                              AND HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), 'OBJECT', 'SELECT',
+                                  c.name, 'COLUMN') = 1))
+                        THEN 1 ELSE 0 END,
                    CASE WHEN t.temporal_type = 1 OR t.is_external = 1 THEN 1 ELSE 0 END,
                    o.modify_date
             FROM sys.objects o

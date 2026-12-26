@@ -156,7 +156,7 @@ internal static class CliRun
         (_, _) => new FakePreflight(safe),
         (_, _) => Task.FromResult(new LoadedCatalog(FakeCatalog.Sample(), [])),
         _ => new FakeRunner(),
-        (_, _, _) => "-- script",
+        (_, _, _, _) => "-- script",
         ["india"]);
 
     public static async Task<(int Exit, string Output, string Error)> RunAsync(
